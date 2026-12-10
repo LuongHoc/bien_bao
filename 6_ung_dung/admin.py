@@ -265,6 +265,36 @@ def cau_hinh_admin(app, lay_danh_sach_bien_func=None, ma_ai_classes=None):
         except ValueError as e:
             return jsonify({"loi": str(e), "code": "status_update_rejected"}), 400
 
+    @bp.route("/users/<int:target_user_id>/role", methods=["PATCH"])
+    @yeu_cau_admin
+    def doi_vai_tro_nguoi_dung(target_user_id):
+        """Phân quyền người dùng (chuyển đổi giữa vai trò 'user' và 'admin')."""
+        data = request.get_json(silent=True) or {}
+        new_role = str(data.get("role") or "").strip().lower()
+        reason = str(data.get("reason") or "").strip()
+
+        if new_role not in ("user", "admin"):
+            return jsonify({"loi": f"Vai trò '{new_role}' không hợp lệ (chỉ chấp nhận 'user' hoặc 'admin').", "code": "invalid_role"}), 400
+
+        if not reason or len(reason) < 3:
+            return jsonify({"loi": "Vui lòng nhập lý do thay đổi vai trò (tối thiểu 3 ký tự).", "code": "reason_required"}), 400
+
+        try:
+            updated_user = database.cap_nhat_vai_tro_nguoi_dung_admin(
+                actor_user_id=g.user_id,
+                target_user_id=target_user_id,
+                role=new_role,
+                reason=reason,
+                ip_address=request.remote_addr
+            )
+            return jsonify({
+                "thanh_cong": True,
+                "thong_bao": f"Đã cập nhật vai trò người dùng ID {target_user_id} thành '{new_role}'.",
+                "user": updated_user
+            }), 200
+        except ValueError as e:
+            return jsonify({"loi": str(e), "code": "role_update_rejected"}), 400
+
     # =========================================================================
     # 4. QUẢN LÝ NGÂN HÀNG CÂU HỎI TRẮC NGHIỆM
     # =========================================================================

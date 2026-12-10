@@ -38,14 +38,27 @@ function hienThiTaiKhoanMenu() {
         if (user.anh_dai_dien) {
             const img = document.createElement("img");
             img.src = user.anh_dai_dien;
-            img.alt = "Ảnh đại diện Google";
+            img.alt = "Ảnh đại diện";
             img.referrerPolicy = "no-referrer";
 
             avatar.replaceChildren(img);
         }
 
-        // Khi dang nhap, menu khong can them nut
-        // dang xuat rieng
+        // Neu la Quan tri vien (Admin) -> Hien thi lien ket den Trang Quan tri he thong
+        if (user.role === "admin") {
+            const adminLink = document.createElement("a");
+            adminLink.href = "/admin";
+            adminLink.className = "auth-admin-link";
+            adminLink.id = "link-admin-panel";
+            adminLink.title = "Bảng điều khiển Quản trị viên";
+            adminLink.innerHTML = `
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                <span>Quản trị hệ thống</span>
+            `;
+            controls.appendChild(adminLink);
+        }
     } else {
         // Chua dang nhap
         const link = document.createElement("a");

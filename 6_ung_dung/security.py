@@ -93,14 +93,24 @@ def kiem_tra_chuan_mat_khau(mat_khau_tho: str) -> tuple[bool, str]:
     return True, ""
 
 
-def bam_mat_khau(mat_khau_tho: str) -> str:
+def bam_mat_khau(mat_khau_tho: str, cho_phep_ngan: bool = False) -> str:
     """Băm mật khẩu bằng thuật toán scrypt an toàn.
     
     Tuyệt đối không lưu plaintext mật khẩu.
+    - cho_phep_ngan=True: Cho phép mật khẩu ngắn tối thiểu 6 ký tự (dùng cho môi trường thử nghiệm / bootstrap admin local).
+    - Mặc định: Bắt buộc tối thiểu 8 ký tự theo chuẩn an toàn production.
     """
-    hop_le, loi = kiem_tra_chuan_mat_khau(mat_khau_tho)
-    if not hop_le:
-        raise ValueError(loi)
+    if not cho_phep_ngan:
+        hop_le, loi = kiem_tra_chuan_mat_khau(mat_khau_tho)
+        if not hop_le:
+            raise ValueError(loi)
+    else:
+        if not isinstance(mat_khau_tho, str) or len(mat_khau_tho) < 6:
+            raise ValueError("Mật khẩu phải có tối thiểu 6 ký tự.")
+        if len(mat_khau_tho) > DO_DAI_MAT_KHAU_TOI_DA:
+            raise ValueError(f"Mật khẩu không được vượt quá {DO_DAI_MAT_KHAU_TOI_DA} ký tự.")
+        if "\0" in mat_khau_tho:
+            raise ValueError("Mật khẩu không được chứa ký tự NUL.")
     return generate_password_hash(mat_khau_tho, method="scrypt")
 
 

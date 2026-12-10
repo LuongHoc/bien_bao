@@ -34,18 +34,89 @@ def lenh_danh_sach(args):
         print("Chưa có tài khoản nào trong hệ thống.")
         return
 
-    print("=" * 88)
-    print(f"{'ID':<6} | {'Email':<30} | {'Tên':<20} | {'Vai trò':<8} | {'Trạng thái':<10} | {'Đã xác minh'}")
-    print("-" * 88)
+    print("=" * 105)
+    print(f"{'ID':<6} | {'Tài khoản (Username)':<20} | {'Email':<28} | {'Vai trò':<8} | {'Trạng thái':<10} | {'Đã xác minh'}")
+    print("-" * 105)
     for u in users:
+        username = u.get("username") or "(Chưa có)"
         email = u.get("email") or "(Chưa có email)"
-        ten = u.get("ten") or ""
         role = u.get("role", "user")
         status = u.get("status", "active")
         verified = "Có" if u.get("email_verified") else "Chưa"
-        print(f"{u['id']:<6} | {email:<30} | {ten[:20]:<20} | {role:<8} | {status:<10} | {verified}")
-    print("=" * 88)
+        print(f"{u['id']:<6} | {username:<20} | {email:<28} | {role:<8} | {status:<10} | {verified}")
+    print("=" * 105)
     print(f"Tổng cộng: {len(users)} tài khoản.")
+
+
+def lenh_tao_admin(args):
+    """Khởi tạo hoặc cập nhật tài khoản quản trị viên admin (idempotent)."""
+    import os
+    from security import kiem_tra_chuan_mat_khau
+
+    username = (getattr(args, "username", None) or "admin").strip()
+    ten = (getattr(args, "ten", None) or "Quản trị viên").strip()
+    email = (getattr(args, "email", None) or "admin@bienbaoai.local").strip()
+
+    # Mật khẩu: ưu tiên --mat-khau, sau đó biến môi trường ADMIN_PASSWORD, cuối cùng là "123456" cho dev/local
+    mat_khau = getattr(args, "mat_khau", None) or os.environ.get("ADMIN_PASSWORD")
+    is_prod = getattr(args, "prod", False) or os.environ.get("FLASK_ENV") == "production"
+
+    if not mat_khau:
+        if is_prod:
+            print("LỖI BẢO MẬT (MÔI TRƯỜNG PRODUCTION):")
+            print("Trên môi trường sản xuất Ubuntu, không được dùng mật khẩu mặc định.")
+            print("Vui lòng cung cấp mật khẩu mạnh bằng tham số --mat-khau hoặc biến môi trường ADMIN_PASSWORD.")
+            sys.exit(1)
+        mat_khau = "123456"
+        using_default = True
+    else:
+        using_default = False
+
+    if is_prod or not using_default:
+        hop_le, loi = kiem_tra_chuan_mat_khau(mat_khau)
+        if not hop_le and is_prod:
+            print(f"LỖI BẢO MẬT: Mật khẩu không đạt tiêu chuẩn sản xuất: {loi}")
+            sys.exit(1)
+
+    cap_nhat_mk = getattr(args, "cap_nhat_mat_khau", False)
+
+    try:
+        user, da_tao_moi = database.khoi_tao_tai_khoan_admin(
+            username=username,
+            mat_khau_tho=mat_khau,
+            email=email,
+            ten=ten,
+            cap_nhat_mat_khau=cap_nhat_mk
+        )
+
+        trang_thai_tao = "ĐÃ TẠO MỚI" if da_tao_moi else "ĐÃ CẬP NHẬT / DUY TRÌ"
+        print("=" * 72)
+        print(f"THÀNH CÔNG: {trang_thai_tao} TÀI KHOẢN QUẢN TRỊ VIÊN")
+        print("=" * 72)
+        print(f"  + ID:              {user['id']}")
+        print(f"  + Tên tài khoản:   {user.get('username')}")
+        print(f"  + Email:           {user.get('email')}")
+        print(f"  + Họ tên:          {user.get('ten')}")
+        print(f"  + Vai trò:         {user.get('role')} (Admin)")
+        print(f"  + Trạng thái:      {user.get('status')}")
+        print(f"  + Đã xác minh:     {'Có' if user.get('email_verified') else 'Chưa'}")
+        print("-" * 72)
+
+        if using_default:
+            print("CẢNH BÁO BẢO MẬT (LOCAL / DEV):")
+            print("  - Đang áp dụng mật khẩu thử nghiệm mặc định: 123456")
+            print("  - Mật khẩu đã được băm bằng thuật toán an toàn scrypt (không lưu thô trong DB).")
+            print("  - KHI TRIỂN KHAI LÊN MÁY CHỦ UBUNTU THẬT:")
+            print("    * Hãy đổi ngay mật khẩu mạnh tại trang /admin (#settings)")
+            print("    * Hoặc chạy: python admin_cli.py tao-admin --mat-khau '<mat_khau_manh>' --cap-nhat-mat-khau")
+        else:
+            print("GHI CHÚ:")
+            print("  - Đã thiết lập mật khẩu an toàn thành công (băm scrypt).")
+
+        print("=" * 72)
+    except Exception as e:
+        print(f"LỖI KHỞI TẠO ADMIN: {e}")
+        sys.exit(1)
 
 
 def lenh_kiem_tra(args):
@@ -213,6 +284,16 @@ def main():
     p_rmfa.add_argument("dinh_danh", help="Email hoặc ID người dùng")
     p_rmfa.add_argument("--xac-nhan", action="store_true", help="Bỏ qua nhắc xác nhận")
 
+    # 6. tao-admin / create-admin / setup-admin
+    for cmd in ("tao-admin", "create-admin", "setup-admin"):
+        p_ta = subparsers.add_parser(cmd, help="Khởi tạo hoặc cập nhật tài khoản quản trị viên admin (idempotent)")
+        p_ta.add_argument("--username", default="admin", help="Tên tài khoản admin (mặc định: admin)")
+        p_ta.add_argument("--mat-khau", "-p", dest="mat_khau", help="Mật khẩu khởi tạo (mặc định: đọc từ ADMIN_PASSWORD hoặc 123456 ở local)")
+        p_ta.add_argument("--ten", default="Quản trị viên", help="Họ tên hiển thị (mặc định: Quản trị viên)")
+        p_ta.add_argument("--email", default="admin@bienbaoai.local", help="Email liên kết (mặc định: admin@bienbaoai.local)")
+        p_ta.add_argument("--cap-nhat-mat-khau", action="store_true", help="Cập nhật lại mật khẩu nếu tài khoản admin đã tồn tại")
+        p_ta.add_argument("--prod", "--production", action="store_true", dest="prod", help="Bắt buộc tuân thủ chính sách mật khẩu mạnh môi trường sản xuất")
+
     args = parser.parse_args()
     if not args.action:
         parser.print_help()
@@ -229,6 +310,9 @@ def main():
         "ha-quyen": lenh_ha_quyen,
         "demote": lenh_ha_quyen,
         "reset-mfa": lenh_reset_mfa,
+        "tao-admin": lenh_tao_admin,
+        "create-admin": lenh_tao_admin,
+        "setup-admin": lenh_tao_admin,
     }
 
     actions[args.action](args)

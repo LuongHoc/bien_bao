@@ -204,8 +204,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       if (res.ok && data.thanh_cong) {
         showAlert("Đăng nhập thành công! Đang chuyển hướng...", "success");
+        const targetUrl = (data.user && data.user.role === "admin" && !params.has("next")) ? "/admin" : nextUrl;
         setTimeout(() => {
-          window.location.href = nextUrl;
+          window.location.href = targetUrl;
         }, 800);
       } else {
         if (data.chua_xac_minh) {

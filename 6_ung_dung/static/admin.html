@@ -74,7 +74,7 @@
                     </div>
                 </div>
                 <div class="sidebar-footer-actions">
-                    <a href="/app" class="footer-btn" title="Quay về ứng dụng người học" target="_blank">
+                    <a href="/app" class="footer-btn" title="Quay về ứng dụng người học" target="_self">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
                         <span>Về ứng dụng</span>
                     </a>
@@ -735,6 +735,33 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-close-modal>Hủy</button>
                 <button type="button" class="btn btn-primary" id="btn-confirm-status-update">Xác nhận cập nhật</button>
+            </div>
+        </div>
+
+        <!-- Modal: Phân quyền / Đổi Vai trò Người dùng (User <-> Admin) -->
+        <div class="modal-dialog" id="modal-user-role" style="display: none;">
+            <div class="modal-header">
+                <h3 class="modal-title">Phân quyền Tài khoản</h3>
+                <button type="button" class="modal-close-btn" data-close-modal>&times;</button>
+            </div>
+            <div class="modal-body">
+                <p id="modal-role-user-info" class="modal-intro">Đang chọn người dùng...</p>
+                <div class="form-group">
+                    <label for="select-new-role">Vai trò hệ thống</label>
+                    <select id="select-new-role" class="form-control">
+                        <option value="user">👤 Học viên (user)</option>
+                        <option value="admin">🛡️ Quản trị viên (admin)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="textarea-role-reason">Lý do phân quyền <span class="text-danger">*</span></label>
+                    <textarea id="textarea-role-reason" class="form-control" rows="3" placeholder="Nhập lý do thay đổi quyền hạn (tối thiểu 3 ký tự)..." required></textarea>
+                </div>
+                <div class="alert-warning-box" id="modal-role-warning" style="display: none;"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-close-modal>Hủy</button>
+                <button type="button" class="btn btn-primary" id="btn-confirm-role-update">Xác nhận phân quyền</button>
             </div>
         </div>
 

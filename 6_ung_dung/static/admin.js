@@ -697,9 +697,10 @@
                         <td class="text-right">
                             <div class="table-actions">
                                 <button type="button" class="btn-table-action" onclick="window.adminApp.openUserDetail(${u.id})">Chi tiết</button>
+                                <button type="button" class="btn-table-action" onclick="window.adminApp.openUserRoleModal(${u.id}, '${escapeHtml(u.username || u.email || u.ten)}', '${u.role}')">Đổi vai trò</button>
                                 <button type="button" class="btn-table-action ${isLocked ? "" : "danger"}" 
                                         ${isSelf ? 'disabled title="Không thể tự khóa tài khoản của chính mình"' : ""}
-                                        onclick="window.adminApp.openUserStatusModal(${u.id}, '${u.email || u.ten}', '${u.status}')">
+                                        onclick="window.adminApp.openUserStatusModal(${u.id}, '${escapeHtml(u.email || u.ten)}', '${u.status}')">
                                     ${isLocked ? "Mở khóa" : "Khóa / Đình chỉ"}
                                 </button>
                             </div>
@@ -842,6 +843,64 @@
             }
         } finally {
             const btn = document.getElementById("btn-confirm-status-update");
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    let activeRoleTargetUserId = null;
+
+    function openUserRoleModal(userId, userIdentifier, currentRole) {
+        activeRoleTargetUserId = userId;
+        const modal = document.getElementById("modal-user-role");
+        const info = document.getElementById("modal-role-user-info");
+        const select = document.getElementById("select-new-role");
+        const reason = document.getElementById("textarea-role-reason");
+        const warning = document.getElementById("modal-role-warning");
+
+        info.innerHTML = `Đang thay đổi vai trò cho tài khoản <strong>${escapeHtml(userIdentifier)}</strong> (ID #${userId}).`;
+        select.value = currentRole === "admin" ? "user" : "admin";
+        reason.value = "";
+        if (warning) warning.style.display = "none";
+
+        openModal(modal);
+    }
+
+    async function submitUserRoleUpdate() {
+        if (!activeRoleTargetUserId) return;
+        const select = document.getElementById("select-new-role");
+        const reasonInput = document.getElementById("textarea-role-reason");
+        const warning = document.getElementById("modal-role-warning");
+
+        const newRole = select.value;
+        const reason = (reasonInput.value || "").trim();
+
+        if (reason.length < 3) {
+            if (warning) {
+                warning.textContent = "Vui lòng nhập lý do tối thiểu 3 ký tự.";
+                warning.style.display = "block";
+            }
+            return;
+        }
+
+        try {
+            const btn = document.getElementById("btn-confirm-role-update");
+            if (btn) btn.disabled = true;
+
+            const res = await apiCall(`/api/admin/users/${activeRoleTargetUserId}/role`, {
+                method: "PATCH",
+                body: { role: newRole, reason: reason }
+            });
+
+            showToast("Thành công", res.thong_bao || "Đã cập nhật vai trò người dùng.", "success");
+            closeModal();
+            loadUsersView();
+        } catch (err) {
+            if (warning) {
+                warning.textContent = err.message || "Không thể cập nhật vai trò.";
+                warning.style.display = "block";
+            }
+        } finally {
+            const btn = document.getElementById("btn-confirm-role-update");
             if (btn) btn.disabled = false;
         }
     }
@@ -1711,6 +1770,7 @@
 
         // Submit các hành động modal
         document.getElementById("btn-confirm-status-update")?.addEventListener("click", submitUserStatusUpdate);
+        document.getElementById("btn-confirm-role-update")?.addEventListener("click", submitUserRoleUpdate);
         document.getElementById("btn-save-question-edit")?.addEventListener("click", saveQuestionEdit);
         document.getElementById("btn-save-sign-edit")?.addEventListener("click", saveSignEdit);
 
@@ -1738,6 +1798,7 @@
     window.adminApp = {
         openUserDetail,
         openUserStatusModal,
+        openUserRoleModal,
         openEditQuestion,
         openEditSign,
         openLogDetail

@@ -1,5 +1,6 @@
 """API thống kê chỉ đọc, theo tài khoản trong Flask Session."""
 
+import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -47,8 +48,11 @@ def cau_hinh_thong_ke(app, lay_danh_sach_bien):
     @bp.before_request
     def yeu_cau_dang_nhap():
         user_id = session.get("user_id")
-        if type(user_id) is not int or database.lay_nguoi_dung(user_id) is None:
-            return jsonify({"loi": "Bạn cần đăng nhập Google để xem thống kê học tập."}), 401
+        if type(user_id) is not int:
+            return jsonify({"loi": "Bạn cần đăng nhập tài khoản để xem thống kê học tập."}), 401
+        user = database.lay_nguoi_dung(user_id)
+        if user is None or user.get("status") not in (None, "active"):
+            return jsonify({"loi": "Bạn cần đăng nhập tài khoản đang hoạt động để xem thống kê học tập."}), 401
         g.learning_user_id = user_id
 
     @bp.after_request
@@ -70,14 +74,100 @@ def cau_hinh_thong_ke(app, lay_danh_sach_bien):
     @bp.get("/trend")
     def tien_bo():
         period = request.args.get("period", "30d")
-        if period not in ("7d", "30d", "all"):
-            return jsonify({"loi": "period phải là 7d, 30d hoặc all."}), 400
+        if period not in ("7d", "30d", "90d", "all"):
+            return jsonify({"loi": "period phải là 7d, 30d, 90d hoặc all."}), 400
         now = datetime.now(timezone.utc)
-        start = None if period == "all" else _utc(now - timedelta(days=7 if period == "7d" else 30))
+        days_map = {"7d": 7, "30d": 30, "90d": 90}
+        start = None if period == "all" else _utc(now - timedelta(days=days_map[period]))
         end = None if period == "all" else _utc(now)
         attempts = database.thong_ke_tien_bo(g.learning_user_id, start, end)
         return jsonify({"source": "sqlite", "period": period, "timezone": "UTC",
                         "range_start": start, "range_end": end, "attempts": attempts})
+
+    @bp.get("/dashboard")
+    def bang_thong_ke():
+        period = request.args.get("period", "30d")
+        if period not in ("7d", "30d", "90d", "all"):
+            return jsonify({"loi": "Khoảng thời gian phải là 7d, 30d, 90d hoặc all."}), 400
+        quiz_type = (request.args.get("quiz_type") or "").strip() or None
+        if quiz_type and quiz_type not in ("hang", "nhom", "tong-hop", "on-sai", "bien-don", "lam-lai-sai"):
+            return jsonify({"loi": "Loại bài tập lọc không hợp lệ."}), 400
+        exam_mode = (request.args.get("exam_mode") or "").strip() or None
+        if exam_mode and exam_mode not in ("practice", "full_test"):
+            return jsonify({"loi": "Chế độ làm bài lọc không hợp lệ."}), 400
+
+        now = datetime.now(timezone.utc)
+        days_map = {"7d": 7, "30d": 30, "90d": 90}
+        start = None if period == "all" else _utc(now - timedelta(days=days_map[period]))
+        end = None if period == "all" else _utc(now)
+
+        data = database.thong_ke_dashboard(
+            g.learning_user_id,
+            bat_dau=start,
+            ket_thuc=end,
+            quiz_type=quiz_type,
+            exam_mode=exam_mode,
+        )
+        return jsonify({
+            "source": "sqlite",
+            "period": period,
+            "quiz_type": quiz_type or "",
+            "exam_mode": exam_mode or "",
+            "range_start": start,
+            "range_end": end,
+            **data,
+        })
+
+    @bp.get("/goal")
+    def lay_muc_tieu():
+        return jsonify({"goal": database.lay_muc_tieu_hoc_tap(g.learning_user_id)})
+
+    @bp.post("/goal")
+    def luu_muc_tieu():
+        token, expected = request.headers.get("X-CSRF-Token", ""), session.get("csrf_token")
+        if not isinstance(expected, str) or not expected or not secrets.compare_digest(token.encode(), expected.encode()):
+            return jsonify({"loi": "Phiên đăng nhập hoặc CSRF không hợp lệ. Vui lòng tải lại trang."}), 403
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"loi": "Dữ liệu mục tiêu không hợp lệ."}), 400
+
+        goal_type = payload.get("goal_type", "accuracy")
+        if goal_type not in ("accuracy", "score"):
+            return jsonify({"loi": "Loại mục tiêu phải là 'accuracy' hoặc 'score'."}), 400
+
+        target_accuracy = None
+        target_score = None
+        if goal_type == "accuracy":
+            try:
+                val = float(payload.get("target_accuracy"))
+            except (TypeError, ValueError):
+                return jsonify({"loi": "Độ chính xác mục tiêu phải là số từ 1 đến 100."}), 400
+            if not (1.0 <= val <= 100.0):
+                return jsonify({"loi": "Độ chính xác mục tiêu phải nằm trong khoảng 1% đến 100%."}), 400
+            target_accuracy = round(val, 1)
+        else:
+            try:
+                val = float(payload.get("target_score"))
+            except (TypeError, ValueError):
+                return jsonify({"loi": "Điểm mục tiêu phải là số từ 0.5 đến 10."}), 400
+            if not (0.5 <= val <= 10.0):
+                return jsonify({"loi": "Điểm mục tiêu phải nằm trong khoảng 0.5 đến 10."}), 400
+            target_score = round(val, 1)
+
+        note = payload.get("note")
+        if note is not None:
+            if not isinstance(note, str) or len(note) > 200:
+                return jsonify({"loi": "Ghi chú mục tiêu tối đa 200 ký tự."}), 400
+            note = note.strip() or None
+
+        goal = database.luu_muc_tieu_hoc_tap(
+            g.learning_user_id,
+            goal_type=goal_type,
+            target_accuracy=target_accuracy,
+            target_score=target_score,
+            note=note,
+        )
+        return jsonify({"da_luu": True, "goal": goal}), 200
 
     @bp.get("/mistakes")
     def loi_sai():

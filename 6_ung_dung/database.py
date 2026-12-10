@@ -13,7 +13,7 @@ THU_MUC_DB = os.path.join(GOC, "instance")
 # Đường dẫn file SQLite
 DUONG_DAN_DB = os.path.join(THU_MUC_DB, "users.db")
 
-PHIEN_BAN_SCHEMA = 8
+PHIEN_BAN_SCHEMA = 12
 
 # Migration chỉ bổ sung bảng và cột; không xóa hoặc tạo lại bảng users đã tồn tại.
 # Mỗi phần tử là một câu SQL, thực thi bằng execute trong cùng transaction.
@@ -380,6 +380,57 @@ _MIGRATIONS = {
         # 3. Tự động gán username mặc định user_{id} cho các tài khoản hiện có nếu username bị NULL
         """UPDATE users SET username = 'user_' || id
            WHERE username IS NULL OR trim(username) = ''""",
+    ),
+    9: (
+        # 1. Liên kết lượt làm lại các câu sai với bài làm gốc (không ghi đè bài cũ)
+        """ALTER TABLE quiz_attempts ADD COLUMN source_attempt_id INTEGER
+           REFERENCES quiz_attempts(id) ON DELETE SET NULL""",
+        # 2. Phân biệt chế độ làm bài thông thường ('standard') và làm lại câu sai ('retry_wrong')
+        """ALTER TABLE quiz_attempts ADD COLUMN attempt_mode TEXT NOT NULL DEFAULT 'standard'
+           CHECK (attempt_mode IN ('standard', 'retry_wrong'))""",
+        # 3. Lưu trạng thái câu hỏi ở lần làm gốc và thứ tự câu gốc cho lượt làm lại
+        """ALTER TABLE quiz_answers ADD COLUMN previous_status TEXT
+           CHECK (previous_status IS NULL OR previous_status IN ('correct', 'incorrect', 'skipped'))""",
+        """ALTER TABLE quiz_answers ADD COLUMN source_question_order INTEGER
+           CHECK (source_question_order IS NULL OR (typeof(source_question_order) = 'integer' AND source_question_order > 0))""",
+        # 4. Chỉ mục truy vấn nhanh các lượt làm lại từ một bài gốc
+        """CREATE INDEX IF NOT EXISTS idx_quiz_attempts_source
+           ON quiz_attempts (source_attempt_id) WHERE source_attempt_id IS NOT NULL""",
+    ),
+    10: (
+        # 1. Phân biệt chế độ Luyện tập ('practice') và Làm Full Test ('full_test')
+        """ALTER TABLE quiz_attempts ADD COLUMN exam_mode TEXT NOT NULL DEFAULT 'practice'
+           CHECK (exam_mode IN ('practice', 'full_test'))""",
+        # 2. Lưu giới hạn thời gian đã chọn (giây); NULL nếu không giới hạn
+        """ALTER TABLE quiz_attempts ADD COLUMN time_limit_seconds INTEGER
+           CHECK (time_limit_seconds IS NULL OR (typeof(time_limit_seconds) = 'integer' AND time_limit_seconds >= 0))""",
+        # 3. Lưu hạng GPLX khi làm bài theo hạng (A, B1, B, C, D, E)
+        """ALTER TABLE quiz_attempts ADD COLUMN license_class TEXT
+           CHECK (license_class IS NULL OR license_class IN ('A', 'B1', 'B', 'C', 'D', 'E'))""",
+        # 4. Chỉ mục hỗ trợ lọc lịch sử theo chế độ làm bài
+        """CREATE INDEX IF NOT EXISTS idx_quiz_attempts_user_exam_mode
+           ON quiz_attempts (user_id, exam_mode, finished_at DESC)""",
+    ),
+    11: (
+        # Bảng lưu mục tiêu học tập cá nhân cho trang Thống kê học tập
+        """CREATE TABLE IF NOT EXISTS user_learning_goals (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            goal_type TEXT NOT NULL DEFAULT 'accuracy'
+                CHECK (goal_type IN ('accuracy', 'score')),
+            target_accuracy REAL
+                CHECK (target_accuracy IS NULL OR (target_accuracy >= 1 AND target_accuracy <= 100)),
+            target_score REAL
+                CHECK (target_score IS NULL OR (target_score >= 0.5 AND target_score <= 10)),
+            note TEXT,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                CHECK (julianday(updated_at) IS NOT NULL)
+        )""",
+    ),
+    12: (
+        # Lưu mã đề thi cố định / ngẫu nhiên (vd: hang:B:de-1, nhom:p:de-2, tong-hop:all:de-5, ...:random)
+        """ALTER TABLE quiz_attempts ADD COLUMN exam_set_code TEXT""",
+        """CREATE INDEX IF NOT EXISTS idx_quiz_attempts_user_exam_set
+           ON quiz_attempts (user_id, exam_set_code)""",
     ),
 }
 
@@ -1014,6 +1065,156 @@ def cap_nhat_trang_thai_nguoi_dung_admin(actor_user_id, target_user_id, status, 
     return chi_tiet_nguoi_dung_admin(target_user_id)
 
 
+def cap_nhat_vai_tro_nguoi_dung_admin(actor_user_id, target_user_id, role, reason, ip_address=None):
+    """Cập nhật vai trò người dùng (user hoặc admin) có audit log và kiểm tra bảo vệ Admin duy nhất."""
+    if role not in ("user", "admin"):
+        raise ValueError(f"Vai trò không hợp lệ: {role} (chỉ chấp nhận 'user' hoặc 'admin')")
+    if not reason or len(reason.strip()) < 3:
+        raise ValueError("Vui lòng cung cấp lý do thay đổi vai trò (tối thiểu 3 ký tự).")
+
+    with giao_dich() as conn:
+        target = conn.execute("SELECT id, email, ten, role, status FROM users WHERE id = ?", (target_user_id,)).fetchone()
+        if not target:
+            raise ValueError(f"Không tìm thấy người dùng ID {target_user_id}")
+
+        old_role = target["role"]
+        if old_role != role:
+            # Chống hạ quyền nếu là Admin đang hoạt động duy nhất
+            if old_role == "admin" and role == "user":
+                so_admin_khac = conn.execute(
+                    "SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active' AND id != ?",
+                    (target_user_id,)
+                ).fetchone()[0]
+                if so_admin_khac == 0:
+                    raise ValueError("Không thể hạ quyền tài khoản Admin duy nhất còn hoạt động trong hệ thống.")
+
+            # Cấp quyền admin: tài khoản phải đang active
+            if role == "admin" and target["status"] != "active":
+                raise ValueError(f"Không thể cấp quyền Admin cho tài khoản không ở trạng thái hoạt động (status={target['status']}).")
+
+            conn.execute("UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", (role, target_user_id))
+
+            conn.execute("""
+                INSERT INTO admin_audit_logs (actor_user_id, action, target_type, target_id, details_json, ip_address, created_at)
+                VALUES (?, 'change_user_role', 'user', ?, ?, ?, CURRENT_TIMESTAMP)
+            """, (
+                actor_user_id,
+                str(target_user_id),
+                json.dumps({"old_role": old_role, "new_role": role, "reason": reason.strip()}, ensure_ascii=False),
+                ip_address
+            ))
+
+    return chi_tiet_nguoi_dung_admin(target_user_id)
+
+
+def khoi_tao_tai_khoan_admin(username="admin", mat_khau_tho=None, mat_khau_hash=None, email="admin@bienbaoai.local", ten="Quản trị viên", cap_nhat_mat_khau=False):
+    """Khởi tạo hoặc cập nhật tài khoản quản trị viên admin (idempotent).
+    
+    Đảm bảo an toàn:
+    - Băm mật khẩu bằng scrypt (thông qua security.bam_mat_khau).
+    - Không hardcode mật khẩu plaintext trong DB.
+    - Idempotent: chạy nhiều lần không làm hỏng dữ liệu hay trùng lặp.
+    - Cập nhật role='admin', status='active', email_verified=1.
+    """
+    import secrets
+    from security import bam_mat_khau
+
+    username_clean = (username or "admin").strip()
+    email_clean = (email or "admin@bienbaoai.local").strip().lower()
+    ten_clean = (ten or "Quản trị viên").strip()
+
+    if not mat_khau_hash:
+        mat_khau_su_dung = mat_khau_tho or "123456"
+        mat_khau_hash = bam_mat_khau(mat_khau_su_dung, cho_phep_ngan=True)
+
+    with giao_dich() as conn:
+        # Tìm xem đã có user với username này chưa (case-insensitive)
+        row = conn.execute(
+            "SELECT id, username, email, ten, role, status FROM users WHERE lower(trim(username)) = lower(trim(?))",
+            (username_clean,)
+        ).fetchone()
+
+        if row:
+            user_id = row["id"]
+            # Đảm bảo role là admin, status là active, email_verified = 1
+            conn.execute("""
+                UPDATE users SET role = 'admin', status = 'active', email_verified = 1, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+            """, (user_id,))
+
+            # Cập nhật hoặc bổ sung mật khẩu nếu được yêu cầu hoặc chưa có
+            cred = conn.execute("SELECT user_id FROM password_credentials WHERE user_id = ?", (user_id,)).fetchone()
+            if not cred:
+                conn.execute("""
+                    INSERT INTO password_credentials (user_id, password_hash, password_updated_at)
+                    VALUES (?, ?, CURRENT_TIMESTAMP)
+                """, (user_id, mat_khau_hash))
+            elif cap_nhat_mat_khau:
+                conn.execute("""
+                    UPDATE password_credentials SET password_hash = ?, password_updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = ?
+                """, (mat_khau_hash, user_id))
+
+            # Đảm bảo có identity password
+            conn.execute("""
+                INSERT OR IGNORE INTO auth_identities (user_id, provider, provider_subject)
+                VALUES (?, 'password', ?)
+            """, (user_id, username_clean))
+
+            if email_clean:
+                conn.execute("""
+                    INSERT OR IGNORE INTO auth_identities (user_id, provider, provider_subject)
+                    VALUES (?, 'email', ?)
+                """, (user_id, email_clean))
+
+            # Audit log
+            conn.execute("""
+                INSERT INTO admin_audit_logs (actor_user_id, action, target_type, target_id, details_json, created_at)
+                VALUES (NULL, 'bootstrap_admin', 'user', ?, ?, CURRENT_TIMESTAMP)
+            """, (
+                str(user_id),
+                json.dumps({"username": username_clean, "email": email_clean, "action": "updated_existing"}, ensure_ascii=False)
+            ))
+
+            da_tao_moi = False
+        else:
+            # Nếu chưa có -> Tạo mới
+            local_sub = "local:admin_" + secrets.token_hex(12)
+            user_id = conn.execute("""
+                INSERT INTO users (
+                    google_sub, username, email, ten, role, status, email_verified, updated_at
+                ) VALUES (?, ?, ?, ?, 'admin', 'active', 1, CURRENT_TIMESTAMP)
+            """, (local_sub, username_clean, email_clean, ten_clean)).lastrowid
+
+            conn.execute("""
+                INSERT INTO password_credentials (user_id, password_hash, password_updated_at)
+                VALUES (?, ?, CURRENT_TIMESTAMP)
+            """, (user_id, mat_khau_hash))
+
+            conn.execute("""
+                INSERT INTO auth_identities (user_id, provider, provider_subject)
+                VALUES (?, 'password', ?)
+            """, (user_id, username_clean))
+
+            if email_clean:
+                conn.execute("""
+                    INSERT OR IGNORE INTO auth_identities (user_id, provider, provider_subject)
+                    VALUES (?, 'email', ?)
+                """, (user_id, email_clean))
+
+            conn.execute("""
+                INSERT INTO admin_audit_logs (actor_user_id, action, target_type, target_id, details_json, created_at)
+                VALUES (NULL, 'bootstrap_admin', 'user', ?, ?, CURRENT_TIMESTAMP)
+            """, (
+                str(user_id),
+                json.dumps({"username": username_clean, "email": email_clean, "action": "created_new"}, ensure_ascii=False)
+            ))
+
+            da_tao_moi = True
+
+    return lay_nguoi_dung(user_id), da_tao_moi
+
+
 def lay_mfa_admin(user_id):
     """Lấy thông tin MFA của admin."""
     with closing(ket_noi()) as conn:
@@ -1580,7 +1781,29 @@ def danh_dau_token_da_dung(bang_token, token_hash):
 # Chỉ các cột cần thiết được trả qua API, không lộ user_id/request_hash.
 _COT_BAI_LAM = """id, quiz_type, quiz_title, question_count, correct_count,
     incorrect_count, skipped_count, score, started_at, finished_at,
-    duration_seconds, created_at"""
+    duration_seconds, created_at, source_attempt_id, attempt_mode,
+    exam_mode, time_limit_seconds, license_class, exam_set_code"""
+
+
+def _bo_sung_thong_so_bai_lam(item):
+    """Chuẩn hóa các chỉ số thống kê của một lượt làm bài."""
+    d = dict(item)
+    q_count = int(d.get("question_count") or 0)
+    c_count = int(d.get("correct_count") or 0)
+    w_count = int(d.get("incorrect_count") or 0)
+    answered = c_count + w_count
+    d["answered_count"] = answered
+    # Độ chính xác = tỷ lệ trả lời đúng trên số câu đã trả lời
+    d["accuracy_percent"] = round(100.0 * c_count / answered, 2) if answered > 0 else 0.0
+    # Tỷ lệ đúng toàn bài = số câu đúng / tổng số câu hỏi
+    d["score_percent"] = round(100.0 * c_count / q_count, 2) if q_count > 0 else 0.0
+    if not d.get("attempt_mode"):
+        d["attempt_mode"] = "standard"
+    if d.get("exam_mode") not in ("practice", "full_test"):
+        d["exam_mode"] = "practice"
+    if d.get("time_limit_seconds") in (0, "0", ""):
+        d["time_limit_seconds"] = None
+    return d
 
 
 class MaNopDaDuocSuDung(ValueError):
@@ -1602,6 +1825,18 @@ def luu_bai_lam(user_id, submission_id, request_hash, bai):
     Khóa ghi và UNIQUE bảo đảm hai request đồng thời không cộng thống kê hai
     lần. Kiểm tra lại mã nộp bên trong chính transaction ghi.
     """
+    source_attempt_id = bai.get("source_attempt_id")
+    attempt_mode = bai.get("attempt_mode") or ("retry_wrong" if source_attempt_id else "standard")
+    exam_mode = bai.get("exam_mode") if bai.get("exam_mode") in ("practice", "full_test") else "practice"
+    time_limit_seconds = bai.get("time_limit_seconds")
+    if time_limit_seconds in (0, "", None):
+        time_limit_seconds = None
+    license_class = bai.get("license_class")
+    exam_set_code = bai.get("exam_set_code")
+    if not isinstance(exam_set_code, str) or not exam_set_code.strip():
+        exam_set_code = None
+    else:
+        exam_set_code = exam_set_code.strip()[:80]
     with giao_dich() as conn:
         cu = conn.execute("""
             SELECT id, request_hash FROM quiz_attempts
@@ -1612,29 +1847,42 @@ def luu_bai_lam(user_id, submission_id, request_hash, bai):
                 raise MaNopDaDuocSuDung()
             return cu["id"], False
 
+        if source_attempt_id is not None:
+            src_row = conn.execute(
+                "SELECT id FROM quiz_attempts WHERE id = ? AND user_id = ?",
+                (source_attempt_id, user_id)
+            ).fetchone()
+            if src_row is None:
+                raise ValueError("Bài làm gốc không tồn tại hoặc không thuộc tài khoản này.")
+
         attempt_id = conn.execute("""
             INSERT INTO quiz_attempts (
                 user_id, submission_id, request_hash, quiz_type, quiz_title,
                 question_count, correct_count, incorrect_count, skipped_count,
-                score, started_at, finished_at, duration_seconds
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                score, started_at, finished_at, duration_seconds,
+                source_attempt_id, attempt_mode, exam_mode, time_limit_seconds,
+                license_class, exam_set_code
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (user_id, submission_id, request_hash, bai["quiz_type"], bai["quiz_title"],
               len(bai["answers"]), bai["correct_count"], bai["incorrect_count"],
               bai["skipped_count"], bai["score"], bai["started_at"], bai["finished_at"],
-              bai["duration_seconds"])).lastrowid
+              bai["duration_seconds"], source_attempt_id, attempt_mode,
+              exam_mode, time_limit_seconds, license_class, exam_set_code)).lastrowid
 
         for answer in bai["answers"]:
             conn.execute("""
                 INSERT INTO quiz_answers (
                     attempt_id, question_order, question_id, sign_code,
                     question_snapshot, options_snapshot, selected_answer,
-                    correct_answer, status, marked_for_review
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    correct_answer, status, marked_for_review,
+                    previous_status, source_question_order
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (attempt_id, answer["question_order"], answer["question_id"], answer["sign_code"],
                   json.dumps(answer["question_snapshot"], ensure_ascii=False),
                   json.dumps(answer["options_snapshot"], ensure_ascii=False),
                   answer["selected_answer"], answer["correct_answer"], answer["status"],
-                  int(answer["marked_for_review"])))
+                  int(answer["marked_for_review"]),
+                  answer.get("previous_status"), answer.get("source_question_order")))
             if answer["status"] == "skipped":
                 continue
             dung = int(answer["status"] == "correct")
@@ -1655,16 +1903,136 @@ def luu_bai_lam(user_id, submission_id, request_hash, bai):
         return attempt_id, True
 
 
-def lich_su_bai_lam(user_id, limit=20, offset=0):
+def lich_su_bai_lam(user_id, limit=20, offset=0, quiz_type=None, attempt_mode=None, exam_mode=None):
     with closing(ket_noi()) as conn:
-        total = conn.execute("SELECT COUNT(*) FROM quiz_attempts WHERE user_id = ?",
-                             (user_id,)).fetchone()[0]
+        where_clauses = ["a.user_id = ?"]
+        params = [user_id]
+        if quiz_type:
+            where_clauses.append("a.quiz_type = ?")
+            params.append(quiz_type)
+        if attempt_mode in ("standard", "retry_wrong"):
+            where_clauses.append("a.attempt_mode = ?")
+            params.append(attempt_mode)
+        if exam_mode in ("practice", "full_test"):
+            where_clauses.append("a.exam_mode = ?")
+            params.append(exam_mode)
+        where_sql = " AND ".join(where_clauses)
+
+        total = conn.execute(
+            f"SELECT COUNT(*) FROM quiz_attempts a WHERE {where_sql}",
+            params
+        ).fetchone()[0]
+
+        sum_row = conn.execute(f"""
+            SELECT COUNT(*) AS total_attempts,
+                   SUM(CASE WHEN a.exam_mode = 'full_test' THEN 1 ELSE 0 END) AS full_test_count,
+                   SUM(CASE WHEN COALESCE(a.exam_mode, 'practice') <> 'full_test' THEN 1 ELSE 0 END) AS practice_count,
+                   COALESCE(SUM(a.correct_count), 0) AS total_correct,
+                   COALESCE(SUM(a.question_count), 0) AS total_questions,
+                   100.0 * SUM(a.correct_count) / NULLIF(SUM(a.question_count), 0) AS avg_accuracy_percent,
+                   COALESCE(SUM(a.duration_seconds), 0) AS total_duration_seconds,
+                   MAX(100.0 * a.correct_count / NULLIF(a.question_count, 0)) AS best_accuracy_percent
+            FROM quiz_attempts a
+            WHERE {where_sql}
+        """, params).fetchone()
+
+        best_row = conn.execute(f"""
+            SELECT a.quiz_title, a.score, a.correct_count, a.question_count
+            FROM quiz_attempts a
+            WHERE {where_sql}
+            ORDER BY (100.0 * a.correct_count / NULLIF(a.question_count, 0)) DESC,
+                     julianday(a.finished_at) DESC
+            LIMIT 1
+        """, params).fetchone()
+
+        base_where = ["a.user_id = ?"]
+        base_params = [user_id]
+        if quiz_type:
+            base_where.append("a.quiz_type = ?")
+            base_params.append(quiz_type)
+        if exam_mode in ("practice", "full_test"):
+            base_where.append("a.exam_mode = ?")
+            base_params.append(exam_mode)
+        mc_row = conn.execute(f"""
+            SELECT COUNT(*) AS all_count,
+                   SUM(CASE WHEN COALESCE(a.attempt_mode, 'standard') = 'standard' THEN 1 ELSE 0 END) AS standard_count,
+                   SUM(CASE WHEN a.attempt_mode = 'retry_wrong' THEN 1 ELSE 0 END) AS retry_count
+            FROM quiz_attempts a
+            WHERE {" AND ".join(base_where)}
+        """, base_params).fetchone()
+
+        summary = {
+            "total_attempts": int(sum_row["total_attempts"] or 0),
+            "full_test_count": int(sum_row["full_test_count"] or 0),
+            "practice_count": int(sum_row["practice_count"] or 0),
+            "total_correct": int(sum_row["total_correct"] or 0),
+            "total_questions": int(sum_row["total_questions"] or 0),
+            "avg_accuracy_percent": round(float(sum_row["avg_accuracy_percent"]), 1) if sum_row["avg_accuracy_percent"] is not None else None,
+            "total_duration_seconds": int(sum_row["total_duration_seconds"] or 0),
+            "best_accuracy_percent": round(float(sum_row["best_accuracy_percent"]), 1) if sum_row["best_accuracy_percent"] is not None else None,
+            "best_attempt_title": best_row["quiz_title"] if best_row else None,
+            "best_correct": int(best_row["correct_count"]) if best_row else None,
+            "best_total": int(best_row["question_count"]) if best_row else None,
+            "best_score_10": round(float(best_row["score"]) / 10.0, 1) if best_row and best_row["score"] is not None else None,
+        }
+        mode_counts = {
+            "all": int(mc_row["all_count"] or 0),
+            "standard": int(mc_row["standard_count"] or 0),
+            "retry_wrong": int(mc_row["retry_count"] or 0),
+        }
+
         rows = conn.execute(f"""
-            SELECT {_COT_BAI_LAM} FROM quiz_attempts WHERE user_id = ?
-            ORDER BY finished_at DESC, id DESC LIMIT ? OFFSET ?
-        """, (user_id, limit, offset)).fetchall()
-        return {"attempts": [dict(row) for row in rows], "total": total,
-                "limit": limit, "offset": offset}
+            SELECT a.id, a.quiz_type, a.quiz_title, a.question_count, a.correct_count,
+                   a.incorrect_count, a.skipped_count, a.score, a.started_at, a.finished_at,
+                   a.duration_seconds, a.created_at, a.source_attempt_id, a.attempt_mode,
+                   a.exam_mode, a.time_limit_seconds, a.license_class, a.exam_set_code,
+                   src.quiz_title AS source_attempt_title,
+                   (SELECT COUNT(*) FROM quiz_attempts r
+                    WHERE r.source_attempt_id = a.id AND r.user_id = a.user_id) AS retry_count
+            FROM quiz_attempts a
+            LEFT JOIN quiz_attempts src
+                ON src.id = a.source_attempt_id AND src.user_id = a.user_id
+            WHERE {where_sql}
+            ORDER BY julianday(a.finished_at) DESC, a.id DESC
+            LIMIT ? OFFSET ?
+        """, params + [limit, offset]).fetchall()
+        return {
+            "attempts": [_bo_sung_thong_so_bai_lam(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "summary": summary,
+            "mode_counts": mode_counts,
+        }
+
+
+def danh_sach_de_da_lam(user_id):
+    """Trả về map {exam_set_code: {count, best_accuracy, last_finished_at}} cho user."""
+    if type(user_id) is not int:
+        return {}
+    with closing(ket_noi()) as conn:
+        rows = conn.execute("""
+            SELECT exam_set_code,
+                   COUNT(*) AS attempt_count,
+                   MAX(CASE WHEN (correct_count + incorrect_count) > 0
+                            THEN 100.0 * correct_count / (correct_count + incorrect_count)
+                            ELSE 0.0 END) AS best_accuracy,
+                   MAX(finished_at) AS last_finished_at
+            FROM quiz_attempts
+            WHERE user_id = ?
+              AND exam_set_code IS NOT NULL
+              AND TRIM(exam_set_code) <> ''
+              AND COALESCE(attempt_mode, 'standard') <> 'retry_wrong'
+            GROUP BY exam_set_code
+        """, (user_id,)).fetchall()
+        return {
+            r["exam_set_code"]: {
+                "count": int(r["attempt_count"] or 0),
+                "best_accuracy": round(float(r["best_accuracy"] or 0.0), 1),
+                "last_finished_at": r["last_finished_at"],
+            }
+            for r in rows
+        }
 
 
 def chi_tiet_bai_lam(user_id, attempt_id):
@@ -1674,10 +2042,49 @@ def chi_tiet_bai_lam(user_id, attempt_id):
         """, (attempt_id, user_id)).fetchone()
         if row is None:
             return None
+
+        attempt_data = _bo_sung_thong_so_bai_lam(row)
+        if attempt_data.get("source_attempt_id"):
+            src = conn.execute("""
+                SELECT id, quiz_type, quiz_title, question_count, correct_count,
+                       incorrect_count, skipped_count, score, finished_at, attempt_mode, source_attempt_id
+                FROM quiz_attempts WHERE id = ? AND user_id = ?
+            """, (attempt_data["source_attempt_id"], user_id)).fetchone()
+            attempt_data["source_attempt"] = _bo_sung_thong_so_bai_lam(src) if src else None
+
+            # Tìm bài làm gốc đầu tiên (standard) trong chuỗi làm lại để phục vụ Xem đáp án bài gốc
+            root_id = attempt_data["source_attempt_id"]
+            curr_src = src
+            hops = 0
+            while curr_src and curr_src["source_attempt_id"] and hops < 20:
+                parent_row = conn.execute("""
+                    SELECT id, source_attempt_id, attempt_mode
+                    FROM quiz_attempts WHERE id = ? AND user_id = ?
+                """, (curr_src["source_attempt_id"], user_id)).fetchone()
+                if not parent_row:
+                    break
+                root_id = parent_row["id"]
+                curr_src = parent_row
+                hops += 1
+            attempt_data["root_attempt_id"] = root_id
+        else:
+            attempt_data["source_attempt"] = None
+            attempt_data["root_attempt_id"] = attempt_data["id"]
+
+        retries = conn.execute("""
+            SELECT id, quiz_type, quiz_title, question_count, correct_count,
+                   incorrect_count, skipped_count, score, finished_at, duration_seconds, attempt_mode
+            FROM quiz_attempts
+            WHERE source_attempt_id = ? AND user_id = ?
+            ORDER BY julianday(finished_at) DESC, id DESC
+        """, (attempt_id, user_id)).fetchall()
+        attempt_data["retry_attempts"] = [_bo_sung_thong_so_bai_lam(r) for r in retries]
+
         answers = []
         for item in conn.execute("""
             SELECT question_order, question_id, sign_code, question_snapshot,
-                   options_snapshot, selected_answer, correct_answer, status, marked_for_review
+                   options_snapshot, selected_answer, correct_answer, status,
+                   marked_for_review, previous_status, source_question_order
             FROM quiz_answers WHERE attempt_id = ? ORDER BY question_order
         """, (attempt_id,)):
             answer = dict(item)
@@ -1685,7 +2092,67 @@ def chi_tiet_bai_lam(user_id, attempt_id):
             answer["options_snapshot"] = json.loads(answer["options_snapshot"])
             answer["marked_for_review"] = bool(answer["marked_for_review"])
             answers.append(answer)
-        return {"attempt": dict(row), "answers": answers}
+        return {"attempt": attempt_data, "answers": answers}
+
+
+def de_lam_lai_cau_sai(user_id, attempt_id):
+    """Tạo đề làm lại gồm TOÀN BỘ câu hỏi từ bài làm gốc theo đúng thứ tự ban đầu,
+    kèm trạng thái lần làm trước (correct / incorrect / skipped) của từng câu.
+
+    Tuyệt đối KHÔNG trả về correct_answer, selected_answer, mã biển đáp án hay giải thích
+    để học viên phải tự suy nghĩ và làm lại từ đầu.
+    """
+    with closing(ket_noi()) as conn:
+        row = conn.execute(f"""
+            SELECT {_COT_BAI_LAM} FROM quiz_attempts WHERE id = ? AND user_id = ?
+        """, (attempt_id, user_id)).fetchone()
+        if row is None:
+            return None
+
+        attempt_data = _bo_sung_thong_so_bai_lam(row)
+        all_rows = conn.execute("""
+            SELECT question_order, question_snapshot, options_snapshot, status
+            FROM quiz_answers
+            WHERE attempt_id = ?
+            ORDER BY question_order
+        """, (attempt_id,)).fetchall()
+
+        questions = []
+        for idx, item in enumerate(all_rows, 1):
+            q_snap = json.loads(item["question_snapshot"])
+            opts_snap = json.loads(item["options_snapshot"])
+            kieu = q_snap.get("kieu", "nhin-anh")
+            dap_an = q_snap.get("dap_an") or {}
+            if kieu == "nhin-anh":
+                safe_options = [{"ten": opt.get("ten") or ""} for opt in opts_snap]
+            else:
+                safe_options = [{"anh": opt.get("anh") or ""} for opt in opts_snap]
+            questions.append({
+                "retry_order": idx,
+                "source_question_order": item["question_order"],
+                "previous_status": item["status"],
+                "kieu": kieu,
+                "noi_dung": q_snap.get("noi_dung") or "",
+                "anh_cau_hoi": dap_an.get("anh") if kieu == "nhin-anh" else None,
+                "options": safe_options
+            })
+
+        return {
+            "source_attempt": {
+                "id": attempt_data["id"],
+                "quiz_type": attempt_data["quiz_type"],
+                "quiz_title": attempt_data["quiz_title"],
+                "question_count": attempt_data["question_count"],
+                "correct_count": attempt_data["correct_count"],
+                "incorrect_count": attempt_data["incorrect_count"],
+                "skipped_count": attempt_data["skipped_count"],
+                "finished_at": attempt_data["finished_at"],
+                "attempt_mode": attempt_data["attempt_mode"],
+            },
+            "question_count": len(questions),
+            "wrong_count": sum(1 for r in all_rows if r["status"] == "incorrect"),
+            "questions": questions
+        }
 
 
 @contextmanager
@@ -1783,6 +2250,287 @@ def tien_do_da_luu(user_id):
         return [dict(row) for row in conn.execute("""
             SELECT sign_code, is_learned FROM learning_progress WHERE user_id = ?
         """, (user_id,))]
+
+
+def lay_muc_tieu_hoc_tap(user_id):
+    """Đọc mục tiêu học tập đã lưu của học viên (hoặc None nếu chưa thiết lập)."""
+    with _doc_thong_ke() as conn:
+        row = conn.execute("""
+            SELECT user_id, goal_type, target_accuracy, target_score, note,
+                   strftime('%Y-%m-%dT%H:%M:%fZ', julianday(updated_at)) AS updated_at
+            FROM user_learning_goals
+            WHERE user_id = ?
+        """, (user_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def luu_muc_tieu_hoc_tap(user_id, goal_type, target_accuracy=None, target_score=None, note=None):
+    """Tạo mới hoặc cập nhật mục tiêu học tập cho tài khoản người dùng."""
+    if goal_type not in ("accuracy", "score"):
+        raise ValueError("Loại mục tiêu không hợp lệ.")
+    with giao_dich() as conn:
+        conn.execute("""
+            INSERT INTO user_learning_goals (user_id, goal_type, target_accuracy, target_score, note, updated_at)
+            VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(user_id) DO UPDATE SET
+                goal_type = excluded.goal_type,
+                target_accuracy = excluded.target_accuracy,
+                target_score = excluded.target_score,
+                note = excluded.note,
+                updated_at = CURRENT_TIMESTAMP
+        """, (user_id, goal_type, target_accuracy, target_score, note))
+    return lay_muc_tieu_hoc_tap(user_id)
+
+
+def thong_ke_dashboard(user_id, bat_dau=None, ket_thuc=None, quiz_type=None, exam_mode=None):
+    """Tổng hợp toàn bộ dữ liệu trang Thống kê học tập đồng bộ trong một snapshot chỉ đọc."""
+    period_where = ["user_id = ?"]
+    period_params = [user_id]
+    if bat_dau is not None:
+        period_where.append("julianday(finished_at) >= julianday(?)")
+        period_params.append(bat_dau)
+    if ket_thuc is not None:
+        period_where.append("julianday(finished_at) <= julianday(?)")
+        period_params.append(ket_thuc)
+    period_sql = " AND ".join(period_where)
+
+    tab_where = list(period_where)
+    tab_params = list(period_params)
+    if quiz_type:
+        tab_where.append("quiz_type = ?")
+        tab_params.append(quiz_type)
+    if exam_mode:
+        tab_where.append("exam_mode = ?")
+        tab_params.append(exam_mode)
+    tab_sql = " AND ".join(tab_where)
+
+    # Biến thể có alias bảng a. cho câu truy vấn JOIN quiz_answers
+    a_where = [w.replace("user_id", "a.user_id")
+                .replace("finished_at", "a.finished_at")
+                .replace("quiz_type", "a.quiz_type")
+                .replace("exam_mode", "a.exam_mode") for w in tab_where]
+    a_sql = " AND ".join(a_where)
+
+    with _doc_thong_ke() as conn:
+        # 1. Tổng quan cấp 1 (chỉ lọc theo thời gian)
+        ov_row = conn.execute(f"""
+            SELECT COUNT(*) AS completed_attempts,
+                   COALESCE(SUM(question_count), 0) AS total_questions,
+                   COALESCE(SUM(correct_count), 0) AS correct_answers,
+                   COALESCE(SUM(incorrect_count), 0) AS incorrect_answers,
+                   COALESCE(SUM(skipped_count), 0) AS skipped_questions,
+                   100.0 * SUM(correct_count) / NULLIF(SUM(question_count), 0) AS overall_accuracy_percent,
+                   AVG(score) AS average_score_percent,
+                   COALESCE(SUM(duration_seconds), 0) AS total_duration_seconds,
+                   strftime('%Y-%m-%dT%H:%M:%fZ', MAX(julianday(finished_at))) AS last_attempt_at
+            FROM quiz_attempts
+            WHERE {period_sql}
+        """, period_params).fetchone()
+        global_overview = dict(ov_row)
+        global_overview["average_score_10"] = (
+            round(global_overview["average_score_percent"] / 10.0, 1)
+            if global_overview["average_score_percent"] is not None else None
+        )
+
+        # Mục tiêu học tập
+        goal_row = conn.execute("""
+            SELECT goal_type, target_accuracy, target_score, note,
+                   strftime('%Y-%m-%dT%H:%M:%fZ', julianday(updated_at)) AS updated_at
+            FROM user_learning_goals WHERE user_id = ?
+        """, (user_id,)).fetchone()
+        goal = dict(goal_row) if goal_row else None
+
+        # 2. Chỉ số chi tiết cấp 2 (lọc theo thời gian + loại bài + chế độ)
+        tab_row = conn.execute(f"""
+            SELECT COUNT(*) AS completed_attempts,
+                   COALESCE(SUM(question_count), 0) AS total_questions,
+                   COALESCE(SUM(correct_count), 0) AS correct_answers,
+                   COALESCE(SUM(incorrect_count), 0) AS incorrect_answers,
+                   COALESCE(SUM(skipped_count), 0) AS skipped_questions,
+                   100.0 * SUM(correct_count) / NULLIF(SUM(question_count), 0) AS accuracy_percent,
+                   AVG(score) AS average_score_percent,
+                   MAX(score) AS best_score_percent,
+                   COALESCE(SUM(duration_seconds), 0) AS total_duration_seconds
+            FROM quiz_attempts
+            WHERE {tab_sql}
+        """, tab_params).fetchone()
+        tab_summary = dict(tab_row)
+        cnt = int(tab_summary["completed_attempts"] or 0)
+        tab_summary["avg_duration_seconds"] = (
+            round(tab_summary["total_duration_seconds"] / cnt) if cnt > 0 else None
+        )
+        tab_summary["average_score_10"] = (
+            round(tab_summary["average_score_percent"] / 10.0, 1)
+            if tab_summary["average_score_percent"] is not None else None
+        )
+        tab_summary["best_score_10"] = (
+            round(tab_summary["best_score_percent"] / 10.0, 1)
+            if tab_summary["best_score_percent"] is not None else None
+        )
+        best_row = conn.execute(f"""
+            SELECT exam_mode FROM quiz_attempts
+            WHERE {tab_sql}
+            ORDER BY score DESC, julianday(finished_at) DESC
+            LIMIT 1
+        """, tab_params).fetchone()
+        tab_summary["best_is_full_test"] = bool(best_row and best_row["exam_mode"] == "full_test")
+
+        # 3. Xu hướng theo thời gian (chronological)
+        trend_rows = conn.execute(f"""
+            SELECT id AS attempt_id,
+                   quiz_title,
+                   quiz_type,
+                   exam_mode,
+                   attempt_mode,
+                   strftime('%Y-%m-%dT%H:%M:%fZ', finished_at) AS finished_at,
+                   100.0 * correct_count / NULLIF(question_count, 0) AS accuracy_percent,
+                   score,
+                   correct_count,
+                   incorrect_count,
+                   skipped_count,
+                   question_count,
+                   duration_seconds
+            FROM quiz_attempts
+            WHERE {tab_sql}
+            ORDER BY julianday(finished_at) ASC, id ASC
+        """, tab_params).fetchall()
+        trend = []
+        for r in trend_rows:
+            d = dict(r)
+            d["accuracy_percent"] = round(float(d["accuracy_percent"] or 0.0), 1)
+            d["score_10"] = round(float(d["score"] or 0.0) / 10.0, 1)
+            trend.append(d)
+
+        # 4. Phân tích theo nhóm biển báo & theo dạng câu hỏi
+        group_defs = [
+            ("p", "Biển báo cấm"),
+            ("w", "Biển báo nguy hiểm"),
+            ("r", "Biển hiệu lệnh"),
+            ("i", "Biển chỉ dẫn"),
+            ("s", "Biển phụ"),
+        ]
+        groups_map = {
+            code: {
+                "group_code": code,
+                "group_name": name,
+                "correct_count": 0,
+                "incorrect_count": 0,
+                "skipped_count": 0,
+                "total_count": 0,
+                "accuracy_percent": None,
+            }
+            for code, name in group_defs
+        }
+        kind_map = {
+            "nhin-anh": {
+                "kind_code": "nhin-anh",
+                "kind_name": "Nhìn hình chọn tên",
+                "correct_count": 0,
+                "incorrect_count": 0,
+                "skipped_count": 0,
+                "total_count": 0,
+                "accuracy_percent": None,
+            },
+            "doc-ten": {
+                "kind_code": "doc-ten",
+                "kind_name": "Đọc tên chọn hình",
+                "correct_count": 0,
+                "incorrect_count": 0,
+                "skipped_count": 0,
+                "total_count": 0,
+                "accuracy_percent": None,
+            },
+        }
+        ans_rows = conn.execute(f"""
+            SELECT q.sign_code,
+                   q.status,
+                   json_extract(q.question_snapshot, '$.kieu') AS kieu
+            FROM quiz_answers q
+            JOIN quiz_attempts a ON a.id = q.attempt_id
+            WHERE {a_sql}
+        """, tab_params).fetchall()
+        for r in ans_rows:
+            scode = (r["sign_code"] or "").strip()
+            st = r["status"]
+            if scode:
+                gcode = "p" if scode.startswith("DP") else scode[0].lower()
+                if gcode in groups_map:
+                    g_item = groups_map[gcode]
+                    g_item["total_count"] += 1
+                    if st == "correct":
+                        g_item["correct_count"] += 1
+                    elif st == "incorrect":
+                        g_item["incorrect_count"] += 1
+                    else:
+                        g_item["skipped_count"] += 1
+            kieu = r["kieu"]
+            if kieu in kind_map:
+                k_item = kind_map[kieu]
+                k_item["total_count"] += 1
+                if st == "correct":
+                    k_item["correct_count"] += 1
+                elif st == "incorrect":
+                    k_item["incorrect_count"] += 1
+                else:
+                    k_item["skipped_count"] += 1
+
+        group_breakdown = []
+        for code, _ in group_defs:
+            g_item = groups_map[code]
+            if g_item["total_count"] > 0:
+                g_item["accuracy_percent"] = round(100.0 * g_item["correct_count"] / g_item["total_count"], 1)
+            group_breakdown.append(g_item)
+
+        question_kind_breakdown = []
+        for kcode in ("nhin-anh", "doc-ten"):
+            k_item = kind_map[kcode]
+            if k_item["total_count"] > 0:
+                k_item["accuracy_percent"] = round(100.0 * k_item["correct_count"] / k_item["total_count"], 1)
+            question_kind_breakdown.append(k_item)
+
+        # 5. Biển báo cần ôn tập (theo đúng bộ lọc hiện tại)
+        review_rows = conn.execute(f"""
+            SELECT q.sign_code,
+                   COUNT(*) AS question_count,
+                   SUM(q.status = 'correct') AS correct_count,
+                   SUM(q.status = 'incorrect') AS incorrect_count,
+                   SUM(q.status = 'skipped') AS skipped_count,
+                   100.0 * SUM(q.status = 'incorrect') / COUNT(*) AS incorrect_rate_percent
+            FROM quiz_answers q
+            JOIN quiz_attempts a ON a.id = q.attempt_id
+            WHERE {a_sql}
+              AND q.sign_code IS NOT NULL
+            GROUP BY q.sign_code
+            HAVING SUM(q.status = 'incorrect') > 0
+            ORDER BY incorrect_count DESC, incorrect_rate_percent DESC, q.sign_code ASC
+            LIMIT 10
+        """, tab_params).fetchall()
+        review_signs = [dict(r) for r in review_rows]
+
+        # 6. Danh sách bài đã làm (mới nhất trước, tối đa 200 cho modal Xem tất cả)
+        attempt_rows = conn.execute(f"""
+            SELECT id, quiz_type, quiz_title, question_count, correct_count,
+                   incorrect_count, skipped_count, score, started_at, finished_at,
+                   duration_seconds, created_at, source_attempt_id, attempt_mode,
+                   exam_mode, time_limit_seconds, license_class
+            FROM quiz_attempts
+            WHERE {tab_sql}
+            ORDER BY julianday(finished_at) DESC, id DESC
+            LIMIT 200
+        """, tab_params).fetchall()
+        attempts = [_bo_sung_thong_so_bai_lam(r) for r in attempt_rows]
+
+        return {
+            "global_overview": global_overview,
+            "goal": goal,
+            "tab_summary": tab_summary,
+            "trend": trend,
+            "group_breakdown": group_breakdown,
+            "question_kind_breakdown": question_kind_breakdown,
+            "review_signs": review_signs,
+            "attempts": attempts,
+            "attempts_total": cnt,
+        }
 
 
 if __name__ == "__main__":

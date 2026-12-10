@@ -18,7 +18,15 @@ const kyHieu = ma => (ma.startsWith("DP") ? "p" : ma[0].toLowerCase());
 const lopNhom = ma => "nhom-" + kyHieu(ma);
 const TEN_LOAI = { p: "Biển cấm", w: "Biển nguy hiểm", r: "Biển hiệu lệnh", i: "Biển chỉ dẫn", s: "Biển phụ" };
 const MAU_LOAI = { p: "#dc2b2b", w: "#f2b100", r: "#1d63e8", i: "#2f6f9f", s: "#64748b" };
-const mmss = giay => `${String(Math.floor(giay / 60)).padStart(2, "0")}:${String(Math.max(0, giay % 60)).padStart(2, "0")}`;
+const mmss = giay => {
+  const s = Math.max(0, Math.floor(Number(giay) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return h > 0
+    ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+};
 const gio = t => new Date(t).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const ngayGio = t => new Date(t).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 const ngayStr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -73,6 +81,7 @@ const ICON = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94"/>',
+  play: '<polygon points="6 4 20 12 6 20 6 4"/>',
 };
 const ic = (ten, lop = "ic") => `<svg class="${lop}" viewBox="0 0 24 24" aria-hidden="true">${ICON[ten] || ""}</svg>`;
 
@@ -215,10 +224,171 @@ function apThuGon() {
 }
 $("#thu-gon").onclick = () => { D.cai_dat.thu_gon = !D.cai_dat.thu_gon; luuKho(); apThuGon(); };
 
+/* ---------------- lich su dieu huong noi bo & nut quay lai toan cuc ---------------- */
+const KHO_LICH_SU_ROUTE = "hbb_route_stack_v1";
+const NAV_STATE = { stack: [], dangQuayLai: false };
+
+function chuanHoaHash(raw) {
+  const h = String(raw || "").trim();
+  if (!h || h === "#" || h === "#/") return "#/";
+  const clean = h.startsWith("#") ? h : `#/${h.replace(/^\/+/, "")}`;
+  return clean.length > 2 ? clean.replace(/\/+$/, "") : clean;
+}
+function napStackRoute() {
+  try {
+    const arr = JSON.parse(sessionStorage.getItem(KHO_LICH_SU_ROUTE) || "[]");
+    if (Array.isArray(arr)) {
+      NAV_STATE.stack = arr.filter(x => typeof x === "string" && x.startsWith("#")).slice(-50);
+    }
+  } catch { NAV_STATE.stack = []; }
+}
+function luuStackRoute() {
+  try { sessionStorage.setItem(KHO_LICH_SU_ROUTE, JSON.stringify(NAV_STATE.stack.slice(-50))); }
+  catch { /* Bo qua neu sessionStorage khong kha dung */ }
+}
+function duongDanChaDuPhong(hash) {
+  const h = chuanHoaHash(hash);
+  if (h === "#/") return "#/";
+  if (/^#\/lich-su\/\d+\/(dap-an|lam-lai)$/.test(h)) return h.replace(/\/(dap-an|lam-lai)$/, "");
+  if (/^#\/lich-su\/\d+$/.test(h)) return "#/lich-su";
+  if (h.startsWith("#/bai-tap/")) return "#/bai-tap";
+  if (h.startsWith("#/hoc/")) return "#/hoc";
+  if (h === "#/nhan-dang/ket-qua") return "#/nhan-dang";
+  if (h.startsWith("#/nguoi-hoc/")) return "#/nguoi-hoc";
+  return "#/";
+}
+function tenTrangTheoHash(hash) {
+  const h = chuanHoaHash(hash);
+  if (h === "#/") return "Trang chủ";
+  if (h === "#/hoc") return "Học biển báo";
+  if (h.startsWith("#/hoc/")) return "Chi tiết biển báo";
+  if (h === "#/bai-tap") return "Bài tập";
+  if (h === "#/bai-tap/hang") return "Bài tập theo hạng GPLX";
+  if (h === "#/bai-tap/nhom") return "Bài tập theo nhóm biển";
+  if (h === "#/bai-tap/tong-hop") return "Bài tập tổng hợp";
+  if (h === "#/bai-tap/lam") return "Đang làm bài tập";
+  if (h === "#/bai-tap/ket-qua") return "Kết quả bài tập";
+  if (h === "#/nhan-dang") return "Nhận dạng biển báo";
+  if (h === "#/nhan-dang/ket-qua") return "Kết quả nhận dạng";
+  if (h === "#/thong-ke") return "Thống kê học tập";
+  if (h === "#/lich-su") return "Lịch sử học tập";
+  if (/^#\/lich-su\/\d+\/dap-an$/.test(h)) return "Xem đáp án";
+  if (/^#\/lich-su\/\d+\/lam-lai$/.test(h)) return "Làm lại bài";
+  if (/^#\/lich-su\/\d+$/.test(h)) return "Chi tiết bài làm";
+  if (h.startsWith("#/nguoi-hoc")) return "Thông tin người học";
+  return "trang trước";
+}
+function dichQuayLaiTiepTheo() {
+  const cur = chuanHoaHash(location.hash);
+  if (NAV_STATE.stack.length >= 2) {
+    const prev = NAV_STATE.stack[NAV_STATE.stack.length - 2];
+    if (prev && prev !== cur) return { hash: prev, tuStack: true };
+  }
+  return { hash: duongDanChaDuPhong(cur), tuStack: false };
+}
+function capNhatNutQuayLaiToanCuc() {
+  const btn = $("#app-global-back-btn");
+  if (!btn) return;
+  const cur = chuanHoaHash(location.hash);
+  const dich = dichQuayLaiTiepTheo();
+  const tenDich = tenTrangTheoHash(dich.hash);
+  if (cur === "#/" && !dich.tuStack) {
+    btn.title = "Bạn đang ở Trang chủ";
+    btn.setAttribute("aria-label", "Quay lại (đang ở Trang chủ)");
+  } else {
+    btn.title = `Quay lại: ${tenDich}`;
+    btn.setAttribute("aria-label", `Quay lại ${tenDich}`);
+  }
+}
+function thucHienQuayLai() {
+  const cur = chuanHoaHash(location.hash);
+  const dich = dichQuayLaiTiepTheo();
+  if (dich.tuStack) {
+    NAV_STATE.stack.pop();
+    luuStackRoute();
+  } else if (cur === "#/") {
+    return;
+  } else {
+    NAV_STATE.stack = [dich.hash];
+    luuStackRoute();
+  }
+  NAV_STATE.dangQuayLai = true;
+  if (chuanHoaHash(location.hash) === dich.hash) {
+    dieuHuong();
+  } else {
+    location.hash = dich.hash;
+  }
+}
+function dangLamBaiChuaNop() {
+  const cur = chuanHoaHash(location.hash);
+  if (cur === "#/bai-tap/lam" && BT.dangLam) return true;
+  if (/^#\/lich-su\/\d+\/lam-lai$/.test(cur) && window.__LS_RETRY_ACTIVE) return true;
+  return false;
+}
+function hoiXacNhanRoiBai(onConfirm) {
+  const modal = $("#app-leave-confirm-modal");
+  if (!modal) {
+    if (window.confirm("Bạn đang trong quá trình làm bài. Nếu quay lại ngay bây giờ, tiến độ chưa nộp có thể bị mất. Bạn có chắc chắn muốn rời đi?")) {
+      onConfirm();
+    }
+    return;
+  }
+  modal.innerHTML = `
+    <div class="tk-modal-head">
+      <div>
+        <h3 id="app-leave-title">Xác nhận rời khỏi bài làm</h3>
+        <p class="phu nho-chu">Tiến độ chưa nộp sẽ không được lưu lại.</p>
+      </div>
+      <button type="button" class="tk-modal-close" id="app-leave-close" aria-label="Đóng">${ic("x")}</button>
+    </div>
+    <div class="tk-goal-form">
+      <p style="margin:0;line-height:1.55">Bạn đang trong quá trình làm bài. Nếu quay lại ngay bây giờ, tiến độ chưa nộp có thể bị mất. Bạn có chắc chắn muốn rời đi?</p>
+      <div class="tk-modal-actions">
+        <button type="button" class="nut" id="app-leave-stay">Ở lại làm tiếp</button>
+        <button type="button" class="nut do-dam" id="app-leave-go">Rời đi &amp; Quay lại</button>
+      </div>
+    </div>`;
+  modal.showModal();
+  const close = () => { if (modal.open) modal.close(); };
+  modal.querySelector("#app-leave-close").onclick = close;
+  modal.querySelector("#app-leave-stay").onclick = close;
+  modal.onclick = e => { if (e.target === modal) close(); };
+  modal.querySelector("#app-leave-go").onclick = () => {
+    close();
+    BT.dangLam = false;
+    window.__LS_RETRY_ACTIVE = false;
+    window.dongLichSu?.();
+    onConfirm();
+  };
+}
+function quayLaiTrangTruoc() {
+  if (dangLamBaiChuaNop()) {
+    hoiXacNhanRoiBai(thucHienQuayLai);
+    return;
+  }
+  thucHienQuayLai();
+}
+napStackRoute();
+$("#app-global-back-btn")?.addEventListener("click", quayLaiTrangTruoc);
+window.__BIENBAO_NAV = { stack: () => [...NAV_STATE.stack], clearStack: () => { NAV_STATE.stack = []; luuStackRoute(); } };
+
 /* ---------------- dinh tuyen ---------------- */
 function dieuHuong() {
   window.dongThongKe?.();
+  window.dongLichSu?.();
   window.dongKhaoSat?.();
+  const curHash = chuanHoaHash(location.hash);
+  if (!NAV_STATE.dangQuayLai) {
+    if (NAV_STATE.stack[NAV_STATE.stack.length - 1] !== curHash) {
+      NAV_STATE.stack.push(curHash);
+      if (NAV_STATE.stack.length > 50) NAV_STATE.stack.shift();
+      luuStackRoute();
+    }
+  } else {
+    NAV_STATE.dangQuayLai = false;
+  }
+  capNhatNutQuayLaiToanCuc();
+
   const phan = location.hash.replace(/^#\/?/, "").split("/").map(p => { try { return decodeURIComponent(p); } catch { return p; } });
   const trang = phan[0] || "";
   if (trang !== "nhan-dang") dungNhanDang();
@@ -239,6 +409,7 @@ function dieuHuong() {
     hoc: () => (phan[1] ? veChiTiet(phan[1]) : veThuVien()),
     "bai-tap": () => veBaiTap(phan[1]),
     "nhan-dang": () => (phan[1] === "ket-qua" ? veKetQuaNhanDang() : veNhanDang()),
+    "lich-su": () => veLichSu(phan[1], phan[2]),
     "thong-ke": veThongKe,
     "nguoi-hoc": () => veNguoiHoc(false, phan[1] === "danh-gia"),
   };
@@ -861,7 +1032,7 @@ async function veTrangChu() {
     <!-- Footer link to Landing Page -->
     <div class="tc-chan-trang">
       <a href="/" class="lien-ket">
-        ${ic("home")} Xem trang giới thiệu đồ án (Landing Page)
+        ${ic("home")} Xem trang giới thiệu
       </a>
     </div>
   </section>`;
@@ -877,7 +1048,6 @@ async function veTrangChu() {
     const moNhom = () => {
       TV.loai = loai;
       TV.tu = "";
-      TV.ai = false;
       diToi("#/hoc");
     };
     card.addEventListener("click", moNhom);
@@ -970,13 +1140,17 @@ async function capNhatKhuTiepTuc(tkGoogle, token = tcRenderToken) {
             <button type="button" class="nut chinh" id="tc-btn-tiep-tuc-lt">
               ${ic("target")} Tiếp tục luyện tập
             </button>
+            <button type="button" class="nut" id="tc-btn-xem-lich-su">
+              ${ic("clock")} Lịch sử học tập
+            </button>
             <button type="button" class="nut" id="tc-btn-xem-thong-ke">
-              ${ic("chart")} Xem kết quả chi tiết
+              ${ic("chart")} Biểu đồ thống kê
             </button>
           </div>
         </div>
       `;
       $("#tc-btn-tiep-tuc-lt")?.addEventListener("click", () => diToi("#/bai-tap"));
+      $("#tc-btn-xem-lich-su")?.addEventListener("click", () => diToi("#/lich-su"));
       $("#tc-btn-xem-thong-ke")?.addEventListener("click", () => diToi("#/thong-ke"));
     } else {
       // Da dang nhap nhung chua lam bai nao (empty state)
@@ -1010,7 +1184,7 @@ async function capNhatKhuTiepTuc(tkGoogle, token = tcRenderToken) {
 }
 
 /* =========================== 2. THU VIEN =========================== */
-const TV = { loai: "", tu: "", ai: false };
+const TV = { loai: "", tu: "" };
 function veThuVien() {
   const coLoai = Object.keys(TEN_LOAI).filter(k => S.bien.some(b => kyHieu(b.ma) === k));
   main.innerHTML = `
@@ -1021,7 +1195,6 @@ function veThuVien() {
   <div class="chip-loc" role="group" aria-label="Lọc theo nhóm biển">
     ${[["", "Tất cả"], ...coLoai.map(k => [k, TEN_LOAI[k]])].map(([k, t]) =>
       `<button type="button" data-loai="${k}" aria-pressed="${TV.loai === k}">${t}</button>`).join("")}
-    <button type="button" id="loc-ai" class="chip-ai" aria-pressed="${TV.ai}">${ic("scan")}AI nhận dạng được</button>
   </div>
   <p class="phu nho-chu" id="dem" style="margin:12px 0 0"></p>
   <div class="luoi-bien" id="luoi"></div>`;
@@ -1031,17 +1204,14 @@ function veThuVien() {
     veLuoiBien();
   });
   $("#tim").oninput = e => { TV.tu = e.target.value; veLuoiBien(); };
-  $("#loc-ai").onclick = e => { TV.ai = !TV.ai; e.currentTarget.setAttribute("aria-pressed", String(TV.ai)); veLuoiBien(); };
   veLuoiBien();
 }
 function veLuoiBien() {
   const q = chuanTim(TV.tu.trim());
-  const ds = S.bien.filter(b => (!TV.loai || kyHieu(b.ma) === TV.loai) && (!TV.ai || b.nhan_dang) && (!q || chuanTim(b.ma + b.ten).includes(q)));
+  const ds = S.bien.filter(b => (!TV.loai || kyHieu(b.ma) === TV.loai) && (!q || chuanTim(b.ma + b.ten).includes(q)));
   $("#dem").textContent = `Hiển thị ${ds.length} biển, đã học ${soDaHoc()}/${S.bien.length}`;
   $("#luoi").innerHTML = ds.length ? ds.map(b => `
     <article class="the o-bien ${lopNhom(b.ma)}"><span class="vach"></span>
-      ${D.da_hoc[b.ma] ? `<span class="da-hoc" title="Đã học">${ic("check")}Đã học</span>` : ""}
-      ${b.nhan_dang ? `<span class="nhan-ai" title="Mô hình AI nhận dạng được biển này">${ic("scan")}AI</span>` : ""}
       ${anhBien(b.ma, "Biển " + b.ma)}
       <span class="ma">${esc(b.ma)}</span><span class="ten">${esc(b.ten)}</span>
       <a class="lien-ket" href="#/hoc/${encodeURIComponent(b.ma)}">Xem chi tiết</a>
@@ -1059,12 +1229,11 @@ async function veChiTiet(ma) {
   danhDauDaHoc(ma);
   const lq = bienLienQuan(b);
   main.innerHTML = `
-  <div class="dau-trang"><a class="quay-lai" href="#/hoc" aria-label="Quay lại thư viện">${ic("arrow-left")}</a><h1>Chi tiết biển báo</h1></div>
+  <div class="dau-trang"><h1>Chi tiết biển báo</h1></div>
   <div class="chi-tiet">
     <div class="the anh-lon">
       ${anhBien(ma, "Biển " + ma)}
       <div class="ma">${esc(ma)}</div><p class="phu">${esc(b.ten)}</p>
-      ${b.nhan_dang ? `<p class="the-ai">${ic("scan")}AI nhận dạng được biển này</p>` : ""}
       <dl class="bang-tt">
         <dt>Nhóm biển:</dt><dd>${esc(TEN_LOAI[kyHieu(ma)])}</dd>
         <dt>Mã hiệu:</dt><dd>${esc(ma)}</dd>
@@ -1082,23 +1251,15 @@ async function veChiTiet(ma) {
         <div class="o-tt"><span class="bieu-tuong vang">${ic("bulb")}</span><div><h3>Mẹo ghi nhớ</h3><p>${esc(meo(b))}</p></div></div>
         ${b.can_kiem_tra ? `<p class="ghi-chu" style="margin:14px 0 0">${esc(b.ghi_chu)}</p>` : ""}
       </div>
-      <div class="the"><h3>Ví dụ thực tế</h3><div class="luoi-vi-du" id="vi-du"><p class="phu">Đang tải ảnh…</p></div></div>
     </div>
   </div>
   <div class="the"><h2>Biển báo liên quan</h2><div class="lien-quan">
     ${lq.map(x => `<a href="#/hoc/${encodeURIComponent(x.ma)}">${anhBien(x.ma)}<span class="ma">${esc(x.ma)}</span><span class="phu">${esc(x.ten)}</span></a>`).join("")}
   </div></div>
   <div class="hang-nut">
-    <a class="nut" href="#/hoc">${ic("arrow-left")}Quay lại thư viện</a>
     <button class="nut chinh" id="luyen" type="button">${ic("target")}Luyện tập với biển này</button>
   </div>`;
   $("#luyen").onclick = () => batDauBaiTap({ nguon: [b, ...bienLienQuan(b, 8)], so: 5, dang: "ket-hop", ten: `Luyện tập ${ma}`, batBuoc: b });
-  const anhThat = await fetch(`/api/vi_du/${encodeURIComponent(ma)}`).then(r => r.json()).catch(() => []);
-  const tuLichSu = D.nhan_dang.filter(x => x.ma === ma && x.anh).slice(-4).reverse().map(x => x.anh);
-  const ds = [...anhThat, ...tuLichSu].slice(0, 4), vung = $("#vi-du");
-  if (!vung) return;   // nguoi dung da sang trang khac
-  vung.innerHTML = ds.length ? ds.map(u => `<img src="${u}" alt="Ảnh thực tế biển ${esc(ma)}" loading="lazy">`).join("")
-    : `<p class="phu">Chưa có ảnh thực tế. Ảnh trong thư mục <b>1_du_lieu\\anh_tu_chup\\${esc(ma)}</b> và ảnh bạn nhận dạng được biển này sẽ hiện ở đây.</p>`;
 }
 
 /* =========================== 4-5. NHAN DANG =========================== */
@@ -1383,13 +1544,13 @@ function chonVideo(f) {
 function veKetQuaNhanDang() {
   const x = S.ketQuaXem;
   if (!x) {
-    main.innerHTML = `<div class="dau-trang"><a class="quay-lai" href="#/nhan-dang" aria-label="Quay lại">${ic("arrow-left")}</a><h1>Kết quả nhận dạng</h1></div>
+    main.innerHTML = `<div class="dau-trang"><h1>Kết quả nhận dạng</h1></div>
       <div class="the trong">${ic("scan")}<p>Chưa có kết quả. Hãy tải ảnh lên hoặc chụp ảnh từ camera trước.</p><a class="nut chinh" href="#/nhan-dang">Đến trang nhận dạng</a></div>`;
     return;
   }
   const k = x.d.ket_qua[0], b = k ? (S.theoMa[k.ma] || { ten: k.ten, y_nghia: "" }) : null;
   main.innerHTML = `
-  <div class="dau-trang"><a class="quay-lai" href="#/nhan-dang" aria-label="Quay lại nhận dạng">${ic("arrow-left")}</a><h1>${ic("scan")}Kết quả nhận dạng</h1></div>
+  <div class="dau-trang"><h1>${ic("scan")}Kết quả nhận dạng</h1></div>
   <div class="the">
     <div class="kq-trang">
       <figure style="margin:0"><canvas id="kq-canvas" aria-label="Ảnh đầu vào có đánh dấu vùng biển báo"></canvas>
@@ -1432,48 +1593,135 @@ const HINH_THUC = {
   nhom: { so: "01", ten: "Theo nhóm biển", ngan: "Cấm, nguy hiểm, hiệu lệnh, chỉ dẫn", icon: "book", mau: "xanh" },
   hang: { so: "02", ten: "Theo hạng GPLX", ngan: "A1, A, B, C, D, E", icon: "user", mau: "tim" },
   "tong-hop": { so: "03", ten: "Tổng hợp", ngan: "Ngẫu nhiên từ mọi biển", icon: "shuffle", mau: "la" },
-  "on-sai": { so: "04", ten: "Ôn câu sai", ngan: "", icon: "refresh", mau: "cam" },
 };
 // Hang GPLX theo Luat TTATGT duong bo 2024; loc bien theo loai phuong tien xuat hien trong ten bien
 const HANG = [
-  { ma: "A", ten: "A1, A", ngan: "Mô tô", tu: ["xe máy", "mô tô", "gắn máy"] },
-  { ma: "B1", ten: "B1", ngan: "Mô tô 3 bánh", tu: ["xe máy", "mô tô", "gắn máy", "ba bánh"] },
-  { ma: "B", ten: "B", ngan: "Ô tô con", tu: ["ô tô", "taxi"] },
-  { ma: "C", ten: "C1, C", ngan: "Ô tô tải", tu: ["ô tô", "xe tải", "chở hàng"] },
-  { ma: "D", ten: "D1, D2, D", ngan: "Ô tô khách", tu: ["ô tô", "khách", "xe buýt"] },
-  { ma: "E", ten: "Hạng E", ngan: "Kéo rơ-moóc", tu: ["ô tô", "rơ-moóc", "sơ-mi"] },
+  { ma: "A", ten: "A1, A", ngan: "Mô tô", tu: ["xe máy", "mô tô", "gắn máy"], fullCau: 25, fullPhut: 19 },
+  { ma: "B1", ten: "B1", ngan: "Mô tô 3 bánh", tu: ["xe máy", "mô tô", "gắn máy", "ba bánh"], fullCau: 25, fullPhut: 19 },
+  { ma: "B", ten: "B", ngan: "Ô tô con", tu: ["ô tô", "taxi"], fullCau: 30, fullPhut: 20 },
+  { ma: "C", ten: "C1, C", ngan: "Ô tô tải", tu: ["ô tô", "xe tải", "chở hàng"], fullCau: 35, fullPhut: 22 },
+  { ma: "D", ten: "D1, D2, D", ngan: "Ô tô khách", tu: ["ô tô", "khách", "xe buýt"], fullCau: 45, fullPhut: 26 },
+  { ma: "E", ten: "Hạng E", ngan: "Kéo rơ-moóc", tu: ["ô tô", "rơ-moóc", "sơ-mi"], fullCau: 45, fullPhut: 26 },
 ];
+const MOC_THOI_GIAN_PHUT = [5, 10, 15, 20, 30];
 const TU_PHUONG_TIEN = ["xe máy", "mô tô", "gắn máy", "ba bánh", "ô tô", "xe tải", "taxi", "khách", "xe buýt", "rơ-moóc", "sơ-mi",
   "máy kéo", "công nông", "xích lô", "xe lam", "vật nuôi", "người kéo", "chở hàng"];
 const DANG_CAU = { "nhin-anh": "Nhìn hình", "doc-ten": "Chọn hình", "ket-hop": "Kết hợp" };
 const BT = { dangLam: false, cau: [], i: 0, ten: "", xem: "ngay", batDau: 0, ketQua: null, thuGon: false, lanTruoc: null, lanNop: null,
-  cauHinh: { loai: "p", hang: "B", dang: "ket-hop", so: 10, xem: "ngay" } };
+  cheDo: "practice", gioiHanGiay: null, hangGplx: null, examSetCode: null, hetGioDaNop: false,
+  cauHinh: { loai: "p", hang: "B", dang: "ket-hop", de: "de-1", xem: "ngay", cheDoHang: "practice", thoiGianPhut: "" } };
+window.__BIENBAO_BT = BT;
 const hopLe = b => !!b.anh && !b.can_kiem_tra && !b.ma_cu;            // bien du dieu kien lam cau hoi
 const dungCau = c => c.chon !== null && c.lua_chon[c.chon] === c.dap_an;
+const nhanCheDoBadge = (mode, extraClass = "") => {
+  const isFull = mode === "full_test";
+  return `<span class="bt-mode-badge ${isFull ? "full-test" : "practice"}${extraClass ? ` ${extraClass}` : ""}">${isFull ? "Full Test" : "Luyện tập"}</span>`;
+};
 
 function bienSaiNhieu() {
   const dem = {};
   D.bai_tap.forEach(l => (l.cau || []).forEach(c => { if (!c.dung) dem[c.ma] = (dem[c.ma] || 0) + 1; }));
   return Object.entries(dem).filter(([m]) => S.theoMa[m] && S.theoMa[m].anh).sort((a, b) => b[1] - a[1]).map(([m]) => S.theoMa[m]);
 }
+function nguonTheoHang(maHang) {
+  const hl = S.bien.filter(hopLe);
+  const h = HANG.find(x => x.ma === maHang) || HANG[2];
+  return hl.filter(b => {
+    const t = b.ten.toLowerCase(), co = TU_PHUONG_TIEN.filter(w => t.includes(w));
+    return !co.length || co.some(w => h.tu.includes(w));   // bien chung cho moi xe, hoac lien quan loai xe cua hang
+  });
+}
+function thongTinFullTestHang(maHang) {
+  const h = HANG.find(x => x.ma === maHang) || HANG[2];
+  const nguon = nguonTheoHang(h.ma);
+  const soCau = Math.min(h.fullCau, nguon.length);
+  return { hang: h, nguon, soCoSan: nguon.length, soCau, phut: h.fullPhut, giay: h.fullPhut * 60 };
+}
+function phamViHienTai(ht) {
+  if (ht === "hang") return BT.cauHinh.hang || "B";
+  if (ht === "nhom") return BT.cauHinh.loai || "p";
+  return "all";
+}
+function deDaLamLocalSet() {
+  const s = new Set();
+  (D.bai_tap || []).forEach(l => {
+    if (l.exam_set_code) s.add(l.exam_set_code);
+  });
+  return s;
+}
+function thongTinBoDeLocal(ht, scopeOverride) {
+  const scope = scopeOverride || phamViHienTai(ht);
+  const hl = S.bien.filter(hopLe);
+  const doneLocal = deDaLamLocalSet();
+  let pool, qCount, fixedCount, fullPhut, baseTitle, scopeLabel;
+  if (ht === "hang") {
+    const h = HANG.find(x => x.ma === scope) || HANG[2];
+    pool = nguonTheoHang(h.ma);
+    qCount = Math.min(h.fullCau, pool.length);
+    fixedCount = 8;
+    fullPhut = h.fullPhut;
+    baseTitle = h.ma === "E" ? "Hạng E" : `Hạng ${h.ten}`;
+    scopeLabel = `${baseTitle} – ${h.ngan}`;
+  } else if (ht === "nhom") {
+    pool = hl.filter(b => kyHieu(b.ma) === scope);
+    qCount = Math.min(20, pool.length);
+    fixedCount = pool.length ? Math.max(2, Math.min(5, Math.ceil(pool.length / 20))) : 0;
+    fullPhut = qCount >= 20 ? 15 : (qCount ? Math.max(5, Math.round(qCount * 45 / 60)) : 5);
+    const tenNhom = TEN_LOAI[scope] || "Nhóm biển";
+    baseTitle = `Nhóm ${tenNhom.toLowerCase()}`;
+    scopeLabel = tenNhom;
+  } else {
+    pool = hl;
+    qCount = Math.min(30, pool.length);
+    fixedCount = 10;
+    fullPhut = 20;
+    baseTitle = "Tổng hợp";
+    scopeLabel = "Tổng hợp mọi nhóm biển";
+  }
+  const sets = [];
+  for (let i = 1; i <= fixedCount; i++) {
+    const setId = `de-${i}`;
+    const code = `${ht}:${scope}:${setId}`;
+    sets.push({ set_id: setId, exam_set_code: code, label: `Đề ${i}`, is_random: false, question_count: qCount, completed: doneLocal.has(code) });
+  }
+  const randCode = `${ht}:${scope}:random`;
+  sets.push({ set_id: "random", exam_set_code: randCode, label: "Đề ngẫu nhiên", is_random: true, question_count: qCount, completed: doneLocal.has(randCode) });
+  return {
+    quiz_type: ht, scope, scope_label: scopeLabel, base_title: baseTitle,
+    nguon: pool, available_questions: pool.length, question_count: qCount,
+    fixed_set_count: fixedCount, full_test_minutes: fullPhut, full_test_seconds: fullPhut * 60, sets,
+  };
+}
+function thongTinFullTest(ht) {
+  const info = thongTinBoDeLocal(ht);
+  const moTaNguon = ht === "hang"
+    ? `Lấy từ ${info.available_questions} biển hợp lệ của ${info.base_title}`
+    : ht === "nhom"
+      ? `Lấy từ ${info.available_questions} biển hợp lệ của ${info.scope_label.toLowerCase()}`
+      : `Phân bổ đều cả 5 nhóm từ ${info.available_questions} biển hợp lệ`;
+  return {
+    nguon: info.nguon,
+    soCoSan: info.available_questions,
+    soCau: info.question_count,
+    phut: info.full_test_minutes,
+    giay: info.full_test_seconds,
+    moTaNguon,
+  };
+}
 function nguonCauHoi(ht) {
   const hl = S.bien.filter(hopLe), ch = BT.cauHinh;
   if (ht === "nhom") return hl.filter(b => kyHieu(b.ma) === ch.loai);
-  if (ht === "hang") {
-    const h = HANG.find(x => x.ma === ch.hang);
-    return hl.filter(b => {
-      const t = b.ten.toLowerCase(), co = TU_PHUONG_TIEN.filter(w => t.includes(w));
-      return !co.length || co.some(w => h.tu.includes(w));   // bien chung cho moi xe, hoac lien quan loai xe cua hang
-    });
-  }
+  if (ht === "hang") return nguonTheoHang(ch.hang);
   if (ht === "on-sai") return bienSaiNhieu();
   return hl;
 }
-function tenBai(ht) {
+function tenBai(ht, setLabel) {
   const ch = BT.cauHinh;
-  if (ht === "nhom") return `Nhóm ${TEN_LOAI[ch.loai].toLowerCase()}`;
-  if (ht === "hang") { const h = HANG.find(x => x.ma === ch.hang); return h.ma === "E" ? "Hạng E" : `Hạng ${h.ten}`; }
-  return ht === "tong-hop" ? "Luyện tập tổng hợp" : "Ôn câu đã sai";
+  let base;
+  if (ht === "nhom") base = `Nhóm ${TEN_LOAI[ch.loai].toLowerCase()}`;
+  else if (ht === "hang") { const h = HANG.find(x => x.ma === ch.hang) || HANG[2]; base = h.ma === "E" ? "Hạng E" : `Hạng ${h.ten}`; }
+  else base = ht === "tong-hop" ? "Tổng hợp" : "Ôn câu đã sai";
+  return setLabel ? `${base} – ${setLabel}` : base;
 }
 
 function taoCauHoi(nguon, n, dang, batBuoc) {
@@ -1492,9 +1740,18 @@ function taoCauHoi(nguon, n, dang, batBuoc) {
   });
 }
 function batDauBaiTap(o) {
-  const cau = taoCauHoi(o.nguon, o.so, o.dang || "ket-hop", o.batBuoc);
+  const cau = Array.isArray(o.cau) && o.cau.length
+    ? o.cau.map(q => ({ kieu: q.kieu, dap_an: q.dap_an, lua_chon: [...q.lua_chon], chon: null, danh_dau: false }))
+    : taoCauHoi(o.nguon, o.so, o.dang || "ket-hop", o.batBuoc);
   if (!cau.length) { thongBao("Không đủ biển hợp lệ để tạo câu hỏi.", true); return; }
-  Object.assign(BT, { dangLam: true, cau, i: 0, ten: o.ten, xem: "cuoi", batDau: Date.now(), ketQua: null, thuGon: false, lanTruoc: o, lanNop: null });
+  const cheDo = o.che_do === "full_test" ? "full_test" : "practice";
+  const gioiHanGiay = Number.isInteger(o.gioi_han_giay) && o.gioi_han_giay > 0 ? o.gioi_han_giay : null;
+  Object.assign(BT, {
+    dangLam: true, cau, i: 0, ten: o.ten, xem: "cuoi", batDau: Date.now(),
+    ketQua: null, thuGon: false, lanTruoc: o, lanNop: null,
+    cheDo, gioiHanGiay, hangGplx: o.hang_gplx || null,
+    examSetCode: o.exam_set_code || null, hetGioDaNop: false
+  });
   diToi("#/bai-tap/lam");
 }
 
@@ -1514,13 +1771,12 @@ function veBaiTap(phan) {
   main.innerHTML = `
   <div class="dau-trang bt-tong-quan-dau">
     <div class="bt-tq-trai">
-      <div class="bt-tq-badge">${ic("target")}<span>Hệ thống luyện tập thông minh</span></div>
       <h1>${ic("target")}Luyện tập biển báo</h1>
       <p class="mo-ta">Rèn luyện phản xạ nhận biết và ghi nhớ hệ thống biển báo đường bộ Việt Nam theo quy chuẩn QCVN 41:2024/BGTVT.</p>
     </div>
     <div class="bt-tq-stats">
       <div class="bt-tq-stat-item"><b>${S.bien.filter(hopLe).length}+</b><span>Biển chuẩn</span></div>
-      <div class="bt-tq-stat-item"><b>4</b><span>Chế độ luyện</span></div>
+      <div class="bt-tq-stat-item"><b>3</b><span>Chế độ luyện</span></div>
       <div class="bt-tq-stat-item"><b>${D.bai_tap.length}</b><span>Lượt đã làm</span></div>
     </div>
   </div>
@@ -1529,8 +1785,8 @@ function veBaiTap(phan) {
       <span class="bt-pulse-dot"></span>
       ${ic("clock", "ic mau-xanh")}
       <div>
-        <div class="bt-do-dang-tieude"><b>${esc(BT.ten)}</b> <span class="bt-do-dang-tag">Đang làm dở</span></div>
-        <p class="phu nho-chu">Đã làm <b>${daLam}/${BT.cau.length} câu</b> (${tienDoDangLam}%) · Thời gian ${mmss(Math.round((Date.now() - BT.batDau) / 1000))}</p>
+        <div class="bt-do-dang-tieude"><b>${esc(BT.ten)}</b> ${nhanCheDoBadge(BT.cheDo)} <span class="bt-do-dang-tag">Đang làm dở</span></div>
+        <p class="phu nho-chu">Đã làm <b>${daLam}/${BT.cau.length} câu</b> (${tienDoDangLam}%) · ${BT.gioiHanGiay ? `Còn lại ${mmss(Math.max(0, BT.gioiHanGiay - Math.floor((Date.now() - BT.batDau) / 1000)))}` : `Thời gian ${mmss(Math.floor((Date.now() - BT.batDau) / 1000))}`}</p>
       </div>
     </div>
     <div class="bt-do-dang-tien-do">
@@ -1543,17 +1799,17 @@ function veBaiTap(phan) {
       <span class="bt-so">${h.so}</span>
       <div class="bt-ht-top">
         <span class="bt-bieu-tuong">${ic(h.icon)}</span>
-        <span class="bt-ht-tag">${k === "on-sai" ? (soSai ? `${soSai} biển cần ôn` : "Sẵn sàng") : k === "hang" ? "6 hạng GPLX" : k === "nhom" ? "5 nhóm chính" : "Toàn bộ"}</span>
+        <span class="bt-ht-tag">${k === "hang" ? "6 hạng GPLX" : k === "nhom" ? "5 nhóm chính" : "Toàn bộ"}</span>
       </div>
       <b>${h.ten}</b>
-      <span class="phu">${k === "on-sai" ? (soSai ? `${soSai} biển báo bạn từng làm sai cần ôn luyện lại` : "Tuyệt vời, bạn chưa có câu sai nào") : h.ngan}</span>
+      <span class="phu">${h.ngan}</span>
       <div class="bt-ht-footer"><span>Bắt đầu luyện tập</span>${ic("arrow-right")}</div>
     </a>`).join("")}
   </div>
   <div class="the bt-ls-the">
     <div class="bt-ls-dau">
       <div class="bt-ls-tieu-de">${ic("calendar")}<h2>Bài làm gần đây</h2></div>
-      <span class="phu nho-chu">Kết quả được lưu tự động trên hệ thống</span>
+      <a class="nut tk-detail-button" href="#/lich-su">Xem tất cả ${ic("chevron-right")}</a>
     </div>
     ${bangLichSuBT(5)}
   </div>`;
@@ -1562,58 +1818,204 @@ function veBaiTap(phan) {
 function veThietLap(ht) {
   const ch = BT.cauHinh, h = HINH_THUC[ht], hl = S.bien.filter(hopLe);
   const coLoai = Object.keys(TEN_LOAI).filter(k => hl.some(b => kyHieu(b.ma) === k));
-  const sai = ht === "on-sai" ? bienSaiNhieu() : [];
+  if (!S.boDeCache) S.boDeCache = {};
+  // Mặc định mở ở Tab 1: Luyện tập khi chuyển sang trang cấu hình mới
+  if (ch.trangCu !== ht) {
+    ch.cheDoHang = "practice";
+    ch.de = "de-1";
+    ch.trangCu = ht;
+  }
+  if (!["practice", "full_test"].includes(ch.cheDoHang)) ch.cheDoHang = "practice";
+  if (!ch.de) ch.de = "de-1";
+  ch.dang = "ket-hop";
+
+  const layBoDeHienTai = () => {
+    const scope = phamViHienTai(ht);
+    const localInfo = thongTinBoDeLocal(ht, scope);
+    const serverInfo = S.boDeCache[`${ht}:${scope}`];
+    if (serverInfo && Array.isArray(serverInfo.sets) && serverInfo.sets.length) {
+      const doneLocal = deDaLamLocalSet();
+      return {
+        ...localInfo,
+        ...serverInfo,
+        sets: serverInfo.sets.map(s => ({
+          ...s,
+          completed: Boolean(s.completed || doneLocal.has(s.exam_set_code)),
+        })),
+      };
+    }
+    return localInfo;
+  };
+
+  const dongBoDeChon = (boDe) => {
+    const hopLeIds = boDe.sets.map(s => s.set_id);
+    if (!hopLeIds.includes(ch.de)) ch.de = hopLeIds[0] || "random";
+    return boDe.sets.find(s => s.set_id === ch.de) || boDe.sets[0];
+  };
+
+  const renderNhomButtons = () => coLoai.map(k => {
+    const mauDot = MAU_LOAI[k] || "#1d63e8";
+    return `<button type="button" class="tl-nhom-card" data-loai="${k}" aria-pressed="${ch.loai === k}">
+      <span class="tl-nhom-dot" style="background:${mauDot}" aria-hidden="true"></span>
+      <b class="tl-nhom-ten">${TEN_LOAI[k]}</b>
+    </button>`;
+  }).join("");
+  const renderHangButtons = () => HANG.map(x => `<button type="button" data-hang="${x.ma}" aria-pressed="${ch.hang === x.ma}" title="${x.ma === "E" ? "BE, C1E, CE, D1E, D2E, DE" : x.ten}">
+    <div class="tl-hang-top"><span class="tl-hang-ma">Hạng ${x.ma}</span><span class="tl-hang-check">${ic("check")}</span></div>
+    <b>${x.ten}</b>
+    <span class="phu nho-chu">${x.ngan}</span>
+  </button>`).join("");
+
+  const renderPhamViSection = () => {
+    if (ht === "nhom") {
+      return `
+        <div class="tl-muc">
+          <div class="tl-muc-dau">
+            <h3>1. Chọn nhóm biển báo</h3>
+          </div>
+          <div class="tl-nhom-grid">${renderNhomButtons()}</div>
+        </div>`;
+    }
+    if (ht === "hang") {
+      return `
+        <div class="tl-muc">
+          <div class="tl-muc-dau">
+            <h3>1. Chọn hạng giấy phép lái xe</h3>
+          </div>
+          <div class="tl-hang">${renderHangButtons()}</div>
+        </div>`;
+    }
+    return "";
+  };
+
+  const renderChonDeHtml = (boDe) => {
+    dongBoDeChon(boDe);
+    return boDe.sets.map(s => {
+      const active = ch.de === s.set_id;
+      const doneBadge = !s.is_random && s.completed
+        ? `<span class="tl-de-done" title="Bạn đã hoàn thành đề này">${ic("check")}</span>`
+        : "";
+      if (s.is_random) {
+        return `<button type="button" class="tl-de-btn tl-de-random" data-de="${esc(s.set_id)}" aria-pressed="${active}">
+          <span class="tl-de-top">${ic("shuffle")}<b>${esc(s.label)}</b></span>
+          <span class="tl-de-sub">${s.question_count} câu trộn mới</span>
+        </button>`;
+      }
+      return `<button type="button" class="tl-de-btn${s.completed ? " is-done" : ""}" data-de="${esc(s.set_id)}" aria-pressed="${active}">
+        ${doneBadge}
+        <b class="tl-de-ten">${esc(s.label)}</b>
+        <span class="tl-de-sub">${s.question_count} câu</span>
+      </button>`;
+    }).join("");
+  };
+
+  const renderChonDeSection = (stepNum, isFull) => {
+    const boDe = layBoDeHienTai();
+    return `
+      <div class="tl-muc">
+        <div class="tl-muc-dau">
+          <h3>${stepNum}. ${isFull ? "Chọn đề thi Full Test" : "Chọn đề luyện tập"}</h3>
+        </div>
+        <div class="tl-de-grid" id="chon-de-grid" role="group" aria-label="Chọn đề làm bài">
+          ${renderChonDeHtml(boDe)}
+        </div>
+      </div>`;
+  };
+
+  const renderModePanel = () => {
+    const isFull = ch.cheDoHang === "full_test";
+    const stepOffset = ht === "tong-hop" ? 0 : 1;
+    if (isFull) {
+      const ft = thongTinFullTest(ht);
+      return `
+        ${renderPhamViSection()}
+        ${renderChonDeSection(stepOffset + 1, true)}
+        <div class="tl-muc">
+          <div class="tl-muc-dau">
+            <h3>${stepOffset + 2}. Thông tin đề thi Full Test</h3>
+          </div>
+          <div class="bt-fulltest-card" id="ft-info-card">
+            <div class="bt-fulltest-grid">
+              <div class="bt-ft-item ft-blue">
+                <span class="bt-ft-ic">${ic("target")}</span>
+                <div>
+                  <span class="bt-ft-label">Tổng số câu hỏi</span>
+                  <strong id="ft-so-cau">${ft.soCau} câu</strong>
+                  <small id="ft-nguon-co-san">${esc(ft.moTaNguon)}</small>
+                </div>
+              </div>
+              <div class="bt-ft-item ft-indigo">
+                <span class="bt-ft-ic">${ic("clock")}</span>
+                <div>
+                  <span class="bt-ft-label">Thời gian giới hạn</span>
+                  <strong id="ft-thoi-gian">${ft.phut} phút</strong>
+                  <small>Đếm ngược bắt buộc, tự động nộp khi hết giờ</small>
+                </div>
+              </div>
+              <div class="bt-ft-item ft-teal">
+                <span class="bt-ft-ic">${ic("shuffle")}</span>
+                <div>
+                  <span class="bt-ft-label">Dạng câu hỏi</span>
+                  <strong>Kết hợp linh hoạt</strong>
+                  <small>Tự động trộn nhìn hình chọn tên &amp; đọc tên chọn hình</small>
+                </div>
+              </div>
+              <div class="bt-ft-item ft-green">
+                <span class="bt-ft-ic">${ic("check-circle")}</span>
+                <div>
+                  <span class="bt-ft-label">Hình thức chấm điểm</span>
+                  <strong>Đánh giá sát hạch</strong>
+                  <small>Chấm toàn bộ sau khi nộp và lưu Lịch sử</small>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="bt-mode-notice full-test" role="note">
+            ${ic("alert")}
+            <p><strong>Chú ý:</strong> Chế độ Làm Full Test áp dụng đầy đủ số lượng câu hỏi, đồng hồ đếm ngược và tự động nộp bài khi hết thời gian để đánh giá đúng năng lực thi sát hạch.</p>
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="bt-mode-tip practice" role="note">
+        ${ic("info")}
+        <p><strong>Mẹo:</strong> Chọn đề cố định để luyện từng phần không trùng lặp, hoặc chọn Đề ngẫu nhiên để thử sức mới mỗi lần. Hệ thống tự động kết hợp cả hai dạng câu hỏi.</p>
+      </div>
+      ${renderPhamViSection()}
+      ${renderChonDeSection(stepOffset + 1, false)}
+      <div class="tl-muc">
+        <div class="tl-muc-dau">
+          <h3>${stepOffset + 2}. Giới hạn thời gian (Để trống để làm bài không giới hạn)</h3>
+        </div>
+        <div class="bt-time-select-wrap">
+          ${ic("clock")}
+          <select id="chon-thoi-gian" class="bt-time-select" aria-label="Giới hạn thời gian">
+            <option value="" ${!ch.thoiGianPhut ? "selected" : ""}>-- Không giới hạn --</option>
+            ${MOC_THOI_GIAN_PHUT.map(p => `<option value="${p}" ${String(ch.thoiGianPhut) === String(p) ? "selected" : ""}>${p} phút</option>`).join("")}
+          </select>
+        </div>
+      </div>`;
+  };
+
+  const nhanPhamVi = ht === "hang" ? "Hạng GPLX" : ht === "nhom" ? "Nhóm biển" : "Hình thức";
+
   main.innerHTML = `
   <header class="bt-tl-dau bt-tl-header">
-    <div class="bt-tl-nav-row">
-      <a class="quay-lai bt-tl-quay-lai" href="#/bai-tap" aria-label="Quay lại danh sách bài tập">
-        ${ic("arrow-left")}
-        <span>Quay lại</span>
-      </a>
-      <div class="bt-tl-tag bt-tl-badge mau-${h.mau}">
-        ${ic(h.icon)}
-        <span>Chế độ: ${h.so}</span>
-      </div>
-    </div>
     <div class="bt-tl-title-row">
       <h1 class="bt-tl-title">${h.ten}</h1>
-    </div>
-    <div class="bt-tl-desc-row">
-      <p class="mo-ta bt-tl-desc">${kieuMoTa(ht)}</p>
     </div>
   </header>
   <div class="tl-khung">
     <div class="the tl-cai-dat">
-      ${ht === "nhom" ? `<div class="tl-muc"><div class="tl-muc-dau"><h3>1. Chọn nhóm biển báo</h3><span class="phu nho-chu">Chọn nhóm bạn muốn tập trung ôn luyện</span></div><div class="chip-loc tl-chip-loai">
-        ${coLoai.map(k => `<button type="button" data-loai="${k}" aria-pressed="${ch.loai === k}"><span class="tl-chip-ten">${TEN_LOAI[k]}</span><span class="dem">${hl.filter(b => kyHieu(b.ma) === k).length} biển</span></button>`).join("")}</div></div>` : ""}
-      ${ht === "hang" ? `<div class="tl-muc"><div class="tl-muc-dau"><h3>1. Chọn hạng giấy phép lái xe</h3><span class="phu nho-chu">Phân loại câu hỏi theo quy chuẩn GPLX 2024</span></div><div class="tl-hang">
-        ${HANG.map(x => `<button type="button" data-hang="${x.ma}" aria-pressed="${ch.hang === x.ma}" title="${x.ma === "E" ? "BE, C1E, CE, D1E, D2E, DE" : x.ten}">
-          <div class="tl-hang-top"><span class="tl-hang-ma">Hạng ${x.ma}</span><span class="tl-hang-check">${ic("check")}</span></div>
-          <b>${x.ten}</b>
-          <span class="phu nho-chu">${x.ngan}</span>
-        </button>`).join("")}</div></div>` : ""}
-      ${ht === "on-sai" ? `<div class="tl-muc"><div class="tl-muc-dau"><h3>1. Danh sách biển báo cần ôn lại</h3><span class="phu nho-chu">Các biển bạn từng trả lời sai trong các bài tập trước</span></div>${sai.length
-        ? `<div class="tl-sai-khung"><div class="tl-sai">${sai.slice(0, 18).map(b => `<a href="#/hoc/${encodeURIComponent(b.ma)}" title="${esc(b.ma)}: ${esc(b.ten)}">${anhBien(b.ma, b.ma)}<span class="tl-sai-ma">${esc(b.ma)}</span></a>`).join("")}</div>${sai.length > 18 ? `<div class="tl-sai-them">+${sai.length - 18} biển khác trong kho ôn</div>` : ""}</div>`
-        : `<div class="tl-sai-trong">${ic("check-circle", "ic mau-la")}<div><b>Chưa có câu hỏi sai!</b><p class="phu nho-chu">Bạn đã hoàn thành tốt các bài luyện tập trước đó. Hãy chọn chế độ khác để thử thách tiếp!</p></div></div>`}</div>` : ""}
-      <div class="tl-muc">
-        <div class="tl-muc-dau"><h3>${ht === "tong-hop" ? "1" : "2"}. Dạng câu hỏi</h3><span class="phu nho-chu">Tùy chỉnh phương thức kiểm tra để rèn luyện phản xạ</span></div>
-        <div class="tl-dang">
-          ${[
-            ["nhin-anh", "image", "Nhìn hình chọn tên", "Quan sát hình ảnh biển báo và chọn ý nghĩa đúng."],
-            ["doc-ten", "grid", "Đọc tên chọn hình", "Đọc tên/ý nghĩa biển báo và chọn hình ảnh phù hợp."],
-            ["ket-hop", "shuffle", "Kết hợp linh hoạt", "Xen kẽ ngẫu nhiên cả 2 dạng câu hỏi để tối ưu hiệu quả."]
-          ].map(([v, i, ten, mota]) =>
-            `<button type="button" data-dang="${v}" aria-pressed="${ch.dang === v}">
-              <div class="tl-dang-dau"><span class="tl-dang-ic">${ic(i)}</span><span class="tl-dang-radio"></span></div>
-              <b>${ten}</b>
-              <span class="phu nho-chu">${mota}</span>
-            </button>`).join("")}
-        </div>
+      <div class="bt-mode-tabs" role="tablist" aria-label="Chọn chế độ làm bài">
+        <button type="button" role="tab" class="bt-mode-tab ${ch.cheDoHang === "practice" ? "active" : ""}" data-che-do="practice" aria-selected="${ch.cheDoHang === "practice"}">
+          ${ic("target")}<span>Luyện tập</span>
+        </button>
+        <button type="button" role="tab" class="bt-mode-tab ${ch.cheDoHang === "full_test" ? "active" : ""}" data-che-do="full_test" aria-selected="${ch.cheDoHang === "full_test"}">
+          ${ic("check-circle")}<span>Làm Full Test</span>
+        </button>
       </div>
-      <div class="tl-muc">
-        <div class="tl-muc-dau"><h3>${ht === "tong-hop" ? "2" : "3"}. Số lượng câu hỏi</h3><span class="phu nho-chu">Chọn quy mô bài tập phù hợp với thời gian của bạn</span></div>
-        <div class="chip-loc tl-so-cau-grid" id="so-cau"></div>
-      </div>
+      <div id="tl-mode-panel" class="bt-mode-panel" role="tabpanel">${renderModePanel()}</div>
     </div>
     <aside class="the tl-tom-tat mau-${h.mau}">
       <div class="tl-tt-header">
@@ -1624,49 +2026,196 @@ function veThietLap(ht) {
         </div>
       </div>
       <div class="tl-tt-danh-sach">
-        <div class="tl-tt-dong"><span>Hình thức</span><b id="tt-hinh-thuc">${h.ten}</b></div>
-        <div class="tl-tt-dong"><span>Chi tiết</span><b id="tt-chi-tiet"></b></div>
-        <div class="tl-tt-dong"><span>Chế độ chấm</span><b>Sau khi nộp bài</b></div>
+        <div class="tl-tt-dong"><span>Chế độ</span><span id="tt-che-do"></span></div>
+        <div class="tl-tt-dong"><span>${nhanPhamVi}</span><b id="tt-hang"></b></div>
+        <div class="tl-tt-dong"><span>Đề đã chọn</span><b id="tt-de"></b></div>
+        <div class="tl-tt-dong"><span>Thời gian</span><b id="tt-thoi-gian"></b></div>
         <div class="tl-tt-dong"><span>Lưu kết quả</span><b>Tự động lưu</b></div>
       </div>
-      <button class="nut chinh tl-nut-bat-dau" id="bat-dau" type="button">${ic("play")} Bắt đầu làm bài</button>
-      <p class="phu nho-chu tl-tt-luu-y">${ic("info")}Bạn có thể nộp bài bất kỳ lúc nào hoặc làm đủ số câu.</p>
+      <button class="nut chinh tl-nut-bat-dau" id="bat-dau" type="button">${ic("play")} Bắt đầu luyện tập</button>
     </aside>
   </div>`;
-  const capNhat = () => {
-    const n = nguonCauHoi(ht).length, cacSo = [5, 10, 20, 30].filter(x => x <= n);
-    if (n && n < 5) cacSo.push(n);
-    if (!cacSo.includes(ch.so)) ch.so = cacSo.length ? cacSo[Math.min(1, cacSo.length - 1)] : 0;
-    $("#so-cau").innerHTML = cacSo.map(x => `<button type="button" data-so="${x}" aria-pressed="${ch.so === x}">${x} câu</button>`).join("")
-      || `<span class="phu">Không có câu hỏi</span>`;
-    $$("[data-so]").forEach(b => b.onclick = () => { ch.so = +b.dataset.so; capNhat(); });
-    $("#tt-ten").textContent = tenBai(ht);
-    $("#tt-chi-tiet").textContent = n ? `${DANG_CAU[ch.dang]}, ${ch.so} câu` : "Chưa có biển để luyện";
-    $("#bat-dau").disabled = !n;
+
+  const taiBoDeServer = async () => {
+    const scope = phamViHienTai(ht);
+    const cacheKey = `${ht}:${scope}`;
+    try {
+      const r = await fetch(`/api/quiz/sets?quiz_type=${encodeURIComponent(ht)}&scope=${encodeURIComponent(scope)}`, {
+        credentials: "same-origin",
+      });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (data && Array.isArray(data.sets)) {
+        S.boDeCache[cacheKey] = data;
+        if (phamViHienTai(ht) === scope && $("#chon-de-grid")) {
+          capNhat(true);
+        }
+      }
+    } catch { /* dùng dữ liệu local dự phòng */ }
   };
-  const chon = (sel, khoa) => $$(sel).forEach(b => b.onclick = () => {
-    ch[khoa] = b.dataset[khoa]; $$(sel).forEach(x => x.setAttribute("aria-pressed", String(x === b))); capNhat();
+
+  const ganSuKienChonDe = () => {
+    $$("[data-de]").forEach(b => b.onclick = () => {
+      ch.de = b.dataset.de;
+      $$("[data-de]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      capNhat(false);
+    });
+  };
+
+  const ganSuKienPanel = () => {
+    const chonPhamVi = (sel, khoa) => $$(sel).forEach(b => b.onclick = () => {
+      if (ch[khoa] === b.dataset[khoa]) return;
+      ch[khoa] = b.dataset[khoa];
+      $$(sel).forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+      capNhat(true);
+      taiBoDeServer();
+    });
+    chonPhamVi("[data-loai]", "loai");
+    chonPhamVi("[data-hang]", "hang");
+    ganSuKienChonDe();
+    const selTime = $("#chon-thoi-gian");
+    if (selTime) {
+      selTime.onchange = () => {
+        ch.thoiGianPhut = selTime.value;
+        capNhat(false);
+      };
+    }
+  };
+
+  const capNhat = (reRenderSets = false) => {
+    const boDe = layBoDeHienTai();
+    const deChon = dongBoDeChon(boDe);
+    if (reRenderSets) {
+      const grid = $("#chon-de-grid");
+      if (grid) {
+        grid.innerHTML = renderChonDeHtml(boDe);
+        ganSuKienChonDe();
+      }
+    }
+    const isFull = ch.cheDoHang === "full_test";
+    const ft = thongTinFullTest(ht);
+    const tenDayDu = tenBai(ht, deChon?.label);
+    $("#tt-ten").textContent = tenDayDu;
+    const oCheDo = $("#tt-che-do");
+    if (oCheDo) oCheDo.innerHTML = nhanCheDoBadge(ch.cheDoHang);
+    const oPhamVi = $("#tt-hang");
+    if (oPhamVi) {
+      if (ht === "hang") {
+        const hangObj = HANG.find(x => x.ma === ch.hang) || HANG[2];
+        oPhamVi.textContent = hangObj.ma === "E" ? `Hạng E – ${hangObj.ngan}` : `Hạng ${hangObj.ten} – ${hangObj.ngan}`;
+      } else if (ht === "nhom") {
+        oPhamVi.textContent = TEN_LOAI[ch.loai] || "Nhóm biển";
+      } else {
+        oPhamVi.textContent = "Tổng hợp mọi nhóm biển";
+      }
+    }
+    const oDe = $("#tt-de");
+    if (oDe) {
+      oDe.textContent = deChon ? `${deChon.label} (${deChon.question_count} câu)` : "Chưa có đề";
+    }
+
+    if (isFull) {
+      const ftCau = $("#ft-so-cau"); if (ftCau) ftCau.textContent = `${boDe.question_count} câu`;
+      const ftNguon = $("#ft-nguon-co-san"); if (ftNguon) ftNguon.textContent = ft.moTaNguon;
+      const ftGio = $("#ft-thoi-gian"); if (ftGio) ftGio.textContent = `${boDe.full_test_minutes} phút`;
+      $("#tt-thoi-gian").textContent = `${boDe.full_test_minutes} phút`;
+      $("#bat-dau").innerHTML = `${ic("play")} Bắt đầu làm Full Test`;
+      $("#bat-dau").disabled = !boDe.question_count;
+    } else {
+      const phut = Number(ch.thoiGianPhut) || 0;
+      $("#tt-thoi-gian").textContent = phut > 0 ? `${phut} phút` : "Không giới hạn";
+      $("#bat-dau").innerHTML = `${ic("play")} Bắt đầu luyện tập`;
+      $("#bat-dau").disabled = !boDe.question_count;
+    }
+  };
+
+  $$("[data-che-do]").forEach(tab => tab.onclick = () => {
+    const mode = tab.dataset.cheDo;
+    if (ch.cheDoHang === mode) return;
+    ch.cheDoHang = mode;
+    $$("[data-che-do]").forEach(t => {
+      const active = t.dataset.cheDo === mode;
+      t.classList.toggle("active", active);
+      t.setAttribute("aria-selected", String(active));
+    });
+    const panel = $("#tl-mode-panel");
+    if (panel) panel.innerHTML = renderModePanel();
+    ganSuKienPanel();
+    capNhat(false);
   });
-  chon("[data-loai]", "loai"); chon("[data-hang]", "hang"); chon("[data-dang]", "dang");
-  $("#bat-dau").onclick = () => {
-    const nguon = nguonCauHoi(ht);
-    batDauBaiTap({ nguon: ht === "on-sai" ? nguon.slice(0, Math.max(ch.so, 1) * 2) : nguon, so: ch.so, dang: ch.dang, ten: tenBai(ht), hinh_thuc: ht });
+
+  ganSuKienPanel();
+  $("#bat-dau").onclick = async () => {
+    const btn = $("#bat-dau");
+    const boDe = layBoDeHienTai();
+    const deChon = dongBoDeChon(boDe);
+    const scope = phamViHienTai(ht);
+    const isFull = ch.cheDoHang === "full_test";
+    const phutPractice = Number(ch.thoiGianPhut) || 0;
+    const gioiHanGiay = isFull ? boDe.full_test_seconds : (phutPractice > 0 ? phutPractice * 60 : null);
+    if (!deChon || !boDe.question_count) {
+      thongBao("Không đủ biển hợp lệ để tạo đề thi.", true);
+      return;
+    }
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "Đang chuẩn bị đề…";
+    try {
+      const res = await fetch("/api/quiz/generate", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quiz_type: ht, scope, set_id: deChon.set_id }),
+      });
+      if (res.ok) {
+        const gen = await res.json();
+        if (gen.bank_version) S.quizBankVersion = gen.bank_version;
+        batDauBaiTap({
+          cau: gen.questions,
+          nguon: boDe.nguon,
+          so: gen.question_count,
+          dang: "ket-hop",
+          ten: gen.quiz_title,
+          hinh_thuc: ht,
+          che_do: isFull ? "full_test" : "practice",
+          gioi_han_giay: gioiHanGiay,
+          hang_gplx: ht === "hang" ? ch.hang : null,
+          exam_set_code: gen.exam_set_code,
+        });
+        return;
+      }
+    } catch { /* fallback local bên dưới */ }
+    btn.disabled = false;
+    btn.innerHTML = oldHtml;
+    batDauBaiTap({
+      nguon: boDe.nguon,
+      so: deChon.question_count,
+      dang: "ket-hop",
+      ten: tenBai(ht, deChon.label),
+      hinh_thuc: ht,
+      che_do: isFull ? "full_test" : "practice",
+      gioi_han_giay: gioiHanGiay,
+      hang_gplx: ht === "hang" ? ch.hang : null,
+      exam_set_code: deChon.exam_set_code,
+    });
   };
-  capNhat();
+  capNhat(false);
+  taiBoDeServer();
 }
 
 function bangLichSuBT(n) {
   const ds = D.bai_tap.slice(-n).reverse();
-  if (!ds.length) return `<div class="trong">${ic("calendar")}<p>Chưa có bài làm nào. Hãy chọn một chế độ luyện tập bên trên để bắt đầu thử sức!</p></div>`;
-  return `<div class="bt-bang-cuon"><table class="bang bt-bang-ls"><thead><tr><th>Thời gian</th><th>Bài</th><th>Kết quả</th><th>Thời gian làm</th></tr></thead><tbody>
+  if (!ds.length) return `<div class="trong">${ic("calendar")}<p>Chưa có bài làm nào trên trình duyệt này. Nếu bạn đã đăng nhập, hãy mở mục <a href="#/lich-su">Lịch sử học tập</a> để xem toàn bộ bài làm trên tài khoản!</p></div>`;
+  return `<div class="bt-bang-cuon"><table class="bang bt-bang-ls"><thead><tr><th>Thời gian</th><th>Bài</th><th>Kết quả</th><th>Thời gian làm</th><th></th></tr></thead><tbody>
     ${ds.map(l => {
       const ti = l.tong ? (l.dung / l.tong) : 0;
       const dat = ti >= 0.8;
       return `<tr>
         <td><span class="bt-ls-gio">${ngayGio(l.thoi_gian)}</span></td>
-        <td><div class="bt-ls-ten-bai"><b>${esc(l.ten)}</b></div></td>
+        <td><div class="bt-ls-ten-bai"><b>${esc(l.ten)}</b>${nhanCheDoBadge(l.exam_mode || "practice", "nho")}</div></td>
         <td><div class="bt-ls-diem-badge ${dat ? "tot" : "kem"}"><span>${l.dung}/${l.tong}</span><small>(${pct1(ti)})</small><span class="bt-ls-tag ${dat ? "dat" : "on"}">${dat ? "Đạt" : "Cần ôn"}</span></div></td>
-        <td><span class="bt-ls-thoi-luong">${ic("clock")}${l.giay ? mmss(l.giay) : "–"}</span></td>
+        <td><span class="bt-ls-thoi-luong">${ic("clock")}${l.giay != null ? mmss(l.giay) : "–"}</span></td>
+        <td style="text-align:right">${l.attempt_id ? `<a class="nut tk-detail-button" href="#/lich-su/${encodeURIComponent(l.attempt_id)}">Xem chi tiết ${ic("chevron-right")}</a>` : `<a class="lien-ket nho-chu" href="#/lich-su">Lịch sử</a>`}</td>
       </tr>`;
     }).join("")}</tbody></table></div>`;
 }
@@ -1706,18 +2255,21 @@ function lopO(c, k) {
 function veCauHoi() {
   const c = BT.cau[BT.i], n = BT.cau.length, khoa = BT.xem === "ngay" && c.chon !== null, nhin = c.kieu === "nhin-anh";
   const daLam = BT.cau.filter(x => x.chon !== null).length, dd = BT.cau.filter(x => x.danh_dau).length;
+  const isFull = BT.cheDo === "full_test";
+  const coGioiHan = BT.gioiHanGiay > 0;
   main.innerHTML = `
   <div class="the bt-khung">
     <div class="bt-dau">
       <div class="bt-dau-trai">
         <span class="bt-cau-badge">Câu ${BT.i + 1} / ${n}</span>
+        ${nhanCheDoBadge(BT.cheDo)}
         <div>
-          <h1>Luyện nhận biết biển báo</h1>
+          <h1>${isFull ? "Thi thử sát hạch biển báo" : "Luyện nhận biết biển báo"}</h1>
           <p class="phu nho-chu">${esc(BT.ten)}</p>
         </div>
       </div>
       <div class="bt-dau-phai">
-        <span class="dong-ho" id="dong-ho">${ic("clock")}<span>00:00</span></span>
+        <span class="dong-ho ${coGioiHan ? "dem-nguoc" : "dem-xuoi"}" id="dong-ho" title="${coGioiHan ? "Thời gian còn lại" : "Thời gian đã làm"}" aria-live="off">${ic("clock")}<span>${coGioiHan ? mmss(BT.gioiHanGiay) : "00:00"}</span></span>
       </div>
     </div>
     <div class="bt-tien-trinh-khung">
@@ -1756,7 +2308,7 @@ function veCauHoi() {
         </div>`}
     </div>
     <div class="bt-nop-vung">
-      <button class="nut nop-bai" id="nop" type="button">${ic("check-circle")} Nộp bài luyện tập</button>
+      <button class="nut nop-bai" id="nop" type="button">${ic("check-circle")} ${isFull ? "Nộp bài Full Test" : "Nộp bài luyện tập"}</button>
     </div>
   </div>
   <dialog class="hop-nop" id="hop-nop"></dialog>`;
@@ -1771,6 +2323,7 @@ function veCauHoi() {
   capNhatDongHo();
 }
 function chonDapAn(j) {
+  if (!BT.dangLam || BT.hetGioDaNop) return;
   const c = BT.cau[BT.i];
   if (BT.xem === "ngay" && c.chon !== null) return;          // da khoa sau khi xem giai thich
   c.chon = j;
@@ -1828,10 +2381,11 @@ function khoiPhucBaiNop() {
 function veTrangThaiLuuBai() {
   const o = $("#trang-thai-luu"), lan = BT.lanNop;
   if (!o || !lan) return;
-  if (lan.trangThai === "da-luu") o.textContent = "Đã lưu kết quả học tập theo tài khoản Google.";
-  else if (lan.trangThai === "khach") o.textContent = "Kết quả đã lưu trên trình duyệt. Đăng nhập Google để lưu các bài làm tiếp theo theo tài khoản.";
-  else if (lan.dangGui) o.textContent = "Đang lưu kết quả học tập…";
+  if (lan.trangThai === "da-luu") { o.textContent = ""; o.hidden = true; }
+  else if (lan.trangThai === "khach") { o.hidden = false; o.innerHTML = `Kết quả tạm lưu trên trình duyệt. <a href="/login?next=/app%23/lich-su">Đăng nhập tài khoản</a> để lưu lịch sử vĩnh viễn và làm lại câu sai.`; }
+  else if (lan.dangGui) { o.hidden = false; o.textContent = "Đang lưu kết quả học tập…"; }
   else {
+    o.hidden = false;
     o.innerHTML = `<p>${esc(lan.loi || "Chưa lưu được kết quả theo tài khoản.")} Kết quả cục bộ vẫn được giữ.</p>
       <button class="nut" type="button" id="thu-luu-lai">Thử lưu lại</button>`;
     $("#thu-luu-lai").onclick = () => luuBaiNopGoogle(lan);
@@ -1876,7 +2430,11 @@ async function luuBaiNopGoogle(lan) {
       dap_an: a.options_snapshot[a.correct_answer], chon: a.selected_answer, danh_dau: a.marked_for_review }));
     Object.assign(lan.ketQua, { dung: data.attempt.correct_count, tong: data.attempt.question_count,
       giay: data.attempt.duration_seconds, attempt_id: data.attempt.id,
+      exam_mode: data.attempt.exam_mode || lan.ketQua.exam_mode || "practice",
+      time_limit_seconds: data.attempt.time_limit_seconds ?? lan.ketQua.time_limit_seconds ?? null,
+      license_class: data.attempt.license_class ?? lan.ketQua.license_class ?? null,
       cau: data.answers.map(a => ({ ma: a.sign_code, dung: a.status === "correct" })) });
+    lan.serverResult = { attempt: data.attempt, answers: data.answers };
     lan.trangThai = "da-luu"; lan.loi = null; lan.vuaMoiLuu = true;
     if (BT.lanNop === lan) { BT.cau = lan.cau; BT.ketQua = lan.ketQua; }
     luuKho();
@@ -1895,32 +2453,66 @@ async function luuBaiNopGoogle(lan) {
     }
   }
 }
-async function ketThucBaiTap() {
+async function ketThucBaiTap(tuDong = false) {
   if (!BT.dangLam) return;
   BT.dangLam = false; // Khóa lần nộp ngay, kể cả khi mạng chậm hoặc nhấn hai lần.
-  const ketThuc = Date.now(), tong = BT.cau.length, dung = BT.cau.filter(dungCau).length, giay = Math.round((ketThuc - BT.batDau) / 1000);
+  const nowMs = Date.now();
+  const ketThuc = (tuDong && BT.gioiHanGiay > 0)
+    ? Math.min(nowMs, BT.batDau + BT.gioiHanGiay * 1000)
+    : nowMs;
+  const tong = BT.cau.length, dung = BT.cau.filter(dungCau).length;
+  const giay = Math.max(0, Math.round((ketThuc - BT.batDau) / 1000));
   const submissionId = crypto.randomUUID();
-  const banGhi = { thoi_gian: ketThuc, ten: BT.ten, xem: BT.xem, dung, tong, giay, submission_id: submissionId, cau: BT.cau.map(c => ({ ma: c.dap_an.ma, dung: dungCau(c) })) };
+  const examMode = BT.cheDo === "full_test" ? "full_test" : "practice";
+  const timeLimitSec = BT.gioiHanGiay > 0 ? BT.gioiHanGiay : null;
+  const banGhi = {
+    thoi_gian: ketThuc, ten: BT.ten, xem: BT.xem, dung, tong, giay,
+    exam_mode: examMode, time_limit_seconds: timeLimitSec, license_class: BT.hangGplx || null,
+    exam_set_code: BT.examSetCode || null,
+    tu_dong_nop: !!tuDong,
+    submission_id: submissionId, cau: BT.cau.map(c => ({ ma: c.dap_an.ma, dung: dungCau(c) }))
+  };
   D.bai_tap = [...D.bai_tap, banGhi].slice(-200);
   BT.cau.forEach(c => { if (dungCau(c) && !D.da_hoc[c.dap_an.ma]) D.da_hoc[c.dap_an.ma] = Date.now(); });
+  S.boDeCache = {};
   ghiNgay(); luuKho();
   BT.ketQua = banGhi;
   const lan = { payload: { submission_id: submissionId,
     quiz_type: BT.lanTruoc?.hinh_thuc || (BT.lanTruoc?.batBuoc ? "bien-don" : "on-sai"),
     quiz_title: BT.ten, bank_version: S.quizBankVersion, started_at: BT.batDau, submitted_at: ketThuc,
+    exam_mode: examMode, time_limit_seconds: timeLimitSec, license_class: BT.hangGplx || null,
+    exam_set_code: BT.examSetCode || null,
     questions: BT.cau.map(c => ({ question_id: `${c.kieu}:${c.dap_an.ma}`, option_codes: c.lua_chon.map(x => x.ma),
       selected_answer: c.chon, marked_for_review: c.danh_dau })) },
     cau: BT.cau.map(c => ({ ...c, lua_chon: [...c.lua_chon] })), dang: BT.lanTruoc?.dang,
     ketQua: banGhi, userId: window.TAI_KHOAN_GOOGLE?.id || null, trangThai: "dang-luu", dangGui: false };
   BT.lanNop = lan;
   $$(".bt-khung button").forEach(b => { b.disabled = true; });
-  const nop = $("#nop"); if (nop) nop.textContent = "Đang kiểm tra và lưu kết quả…";
+  const nop = $("#nop"); if (nop) nop.textContent = tuDong ? "Hết giờ! Đang tự động nộp bài…" : "Đang kiểm tra và lưu kết quả…";
   await luuBaiNopGoogle(lan);
   if (BT.lanNop === lan && ["#/bai-tap/lam", "#/bai-tap/ket-qua"].includes(location.hash)) diToi("#/bai-tap/ket-qua");
 }
 function capNhatDongHo() {
-  const o = $("#dong-ho span");
-  if (o && BT.dangLam) o.textContent = mmss(Math.round((Date.now() - BT.batDau) / 1000));
+  if (!BT.dangLam) return;
+  const elapsed = Math.max(0, Math.floor((Date.now() - BT.batDau) / 1000));
+  const dh = $("#dong-ho");
+  const o = dh?.querySelector("span");
+  if (BT.gioiHanGiay > 0) {
+    const remaining = Math.max(0, BT.gioiHanGiay - elapsed);
+    if (o) o.textContent = mmss(remaining);
+    if (dh) dh.classList.toggle("sap-het-gio", remaining <= 60);
+    if (remaining <= 0 && !BT.hetGioDaNop) {
+      BT.hetGioDaNop = true;
+      const hop = $("#hop-nop");
+      if (hop?.open) hop.close();
+      $$(".bt-khung button").forEach(b => { b.disabled = true; });
+      thongBao("Đã hết thời gian làm bài! Hệ thống tự động nộp bài.", true);
+      ketThucBaiTap(true);
+    }
+  } else {
+    if (o) o.textContent = mmss(elapsed);
+    if (dh) dh.classList.remove("sap-het-gio");
+  }
 }
 setInterval(capNhatDongHo, 1000);
 document.addEventListener("keydown", e => {
@@ -1940,54 +2532,72 @@ const CUP = `<svg viewBox="0 0 200 200" aria-hidden="true">
   <path d="M91 112h18v24H91z" fill="#e09a00"/><rect x="72" y="134" width="56" height="14" rx="3" fill="#c98500"/><rect x="62" y="146" width="76" height="14" rx="3" fill="#a86f00"/>
   <path d="m100 50 6 12.2 13.4 1.9-9.7 9.5 2.3 13.4-12-6.3-12 6.3 2.3-13.4-9.7-9.5 13.4-1.9z" fill="#fff6c8"/></svg>`;
 
-function trangThaiCau(c) {
-  if (c.chon === null) return { lop: "trong sai", nhan: "Bỏ trống", icon: "x-circle" };
-  return dungCau(c) ? { lop: "dung", nhan: "Đúng", icon: "check-circle" } : { lop: "sai", nhan: "Sai", icon: "x-circle" };
-}
-function xemChiTietCau(i) {
-  const hop = $("#hop-cau"), c = BT.cau[i], n = BT.cau.length, tt = trangThaiCau(c), nhin = c.kieu === "nhin-anh";
-  hop.innerHTML = `
-    <div class="hop-cau-dau">
-      <div class="hop-cau-dau-trai">
-        <span class="hop-cau-so">Câu ${i + 1} / ${n}</span>
-        <span class="kq-tt ${tt.lop}">${ic(tt.icon)}${tt.nhan}</span>
-        ${c.danh_dau ? `<span class="nhan-ma nhan-dd">${ic("bookmark")} Đã đánh dấu</span>` : ""}
-      </div>
-      <button class="quay-lai" type="button" id="dong-cau" aria-label="Đóng">${ic("x")}</button>
-    </div>
-    <div class="bt-cau ${nhin ? "" : "doc"}">
-      ${nhin ? `<div class="bt-anh"><div class="bt-anh-wrap"><img src="${c.dap_an.anh}" alt="Biển báo của câu hỏi"></div></div>` : ""}
-      <div class="bt-phai">
-        <div class="bt-hoi"><h2>${nhin ? "Biển báo này có ý nghĩa gì?" : `Biển nào có ý nghĩa “${esc(c.dap_an.ten)}”?`}</h2></div>
-        ${khoiPhuongAn(c, true)}
-        ${giaiThich(c)}
-      </div>
-    </div>
-    <div class="bt-dieu-huong hop-cau-dh">
-      <button class="nut" type="button" id="cau-truoc" ${i === 0 ? "disabled" : ""}>${ic("arrow-left")} Câu trước</button>
-      <span class="phu nho-chu">Câu ${i + 1} trên ${n}</span>
-      <button class="nut chinh" type="button" id="cau-sau" ${i === n - 1 ? "disabled" : ""}>Câu sau ${ic("arrow-right")}</button>
-    </div>`;
-  if (!hop.open) hop.showModal();
-  $("#dong-cau").onclick = () => hop.close();
-  $("#cau-truoc").onclick = () => xemChiTietCau(i - 1);
-  $("#cau-sau").onclick = () => xemChiTietCau(i + 1);
-  hop.onclick = e => { if (e.target === hop) hop.close(); };
+function chuanHoaDuLieuKetQua(r) {
+  if (BT.lanNop?.serverResult?.attempt && Array.isArray(BT.lanNop.serverResult.answers)) {
+    return BT.lanNop.serverResult;
+  }
+  const answers = BT.cau.map((c, idx) => {
+    const correctIdx = c.lua_chon.indexOf(c.dap_an);
+    const status = c.chon === null ? "skipped" : c.chon === correctIdx ? "correct" : "incorrect";
+    const prompt = c.kieu === "nhin-anh"
+      ? "Biển báo này có ý nghĩa gì?"
+      : `Biển nào có ý nghĩa “${c.dap_an.ten}”?`;
+    return {
+      question_order: idx + 1,
+      question_id: `${c.kieu}:${c.dap_an.ma}`,
+      sign_code: c.dap_an.ma,
+      question_snapshot: { kieu: c.kieu, noi_dung: prompt, dap_an: c.dap_an },
+      options_snapshot: c.lua_chon,
+      selected_answer: c.chon,
+      correct_answer: correctIdx,
+      status,
+      marked_for_review: !!c.danh_dau,
+    };
+  });
+  const correct_count = answers.filter(a => a.status === "correct").length;
+  const incorrect_count = answers.filter(a => a.status === "incorrect").length;
+  const skipped_count = answers.filter(a => a.status === "skipped").length;
+  const answered_count = correct_count + incorrect_count;
+  const accuracy_percent = answered_count > 0 ? Math.round(10000 * correct_count / answered_count) / 100 : 0;
+  return {
+    attempt: {
+      id: r.attempt_id || null,
+      quiz_title: r.ten,
+      question_count: answers.length,
+      correct_count,
+      incorrect_count,
+      skipped_count,
+      answered_count,
+      accuracy_percent,
+      score_percent: answers.length ? Math.round(10000 * correct_count / answers.length) / 100 : 0,
+      duration_seconds: r.giay || 0,
+      exam_mode: r.exam_mode || "practice",
+      attempt_mode: "standard",
+    },
+    answers,
+  };
 }
 function veKetQuaBaiTap() {
   const r = BT.ketQua;
   if (!r) { diToi("#/bai-tap"); return; }
-  const ti = r.dung / r.tong, sai = BT.cau.filter(c => !dungCau(c)).map(c => c.dap_an);
-  const loiKhen = ti >= 0.9 ? "Xuất sắc! Bạn đã nắm rất vững kiến thức biển báo!" : ti >= 0.7 ? "Tốt lắm! Bạn đã hoàn thành bài luyện tập đạt yêu cầu!" : "Cần ôn luyện thêm! Xem đáp án chi tiết bên dưới để rút kinh nghiệm.";
+  const { attempt, answers } = chuanHoaDuLieuKetQua(r);
+  const ti = r.tong ? r.dung / r.tong : 0;
+  const sai = BT.cau.filter(c => c.chon !== null && !dungCau(c)).map(c => c.dap_an);
+  const examMode = r.exam_mode === "full_test" ? "full_test" : "practice";
+  const loiKhen = ti >= 0.9 ? "Xuất sắc! Bạn đã nắm rất vững kiến thức biển báo!" : ti >= 0.7 ? "Tốt lắm! Bạn đã hoàn thành bài luyện tập đạt yêu cầu!" : "Cần ôn luyện thêm! Xem phân tích và đáp án chi tiết bên dưới để rút kinh nghiệm.";
   main.innerHTML = `
   <div class="dau-trang kq-dau-trang">
     <div class="kq-dau-trai">
-      <div class="kq-badge">${ic("check-circle")}<span>Hoàn thành bài luyện tập</span></div>
+      <div class="kq-badge-row">
+        <div class="kq-badge">${ic("check-circle")}<span>${examMode === "full_test" ? "Hoàn thành bài Full Test" : "Hoàn thành bài luyện tập"}</span></div>
+        ${nhanCheDoBadge(examMode)}
+        ${r.tu_dong_nop ? `<span class="bt-auto-submit-tag">${ic("clock")} Hết giờ · Tự động nộp</span>` : ""}
+      </div>
       <h1>${ic("target")}Kết quả bài tập</h1>
       <p class="mo-ta">${esc(r.ten)}</p>
     </div>
   </div>
-  <div id="trang-thai-luu" class="phu nho-chu" role="status" aria-live="polite"></div>
+  <div id="trang-thai-luu" class="phu nho-chu" role="status" aria-live="polite" hidden></div>
   <div class="the kq-hero-the">
     <div class="ket-qua-bt">
       <div class="cup">
@@ -2010,55 +2620,36 @@ function veKetQuaBaiTap() {
         </div>
         <div class="kq-chi-tiet-card mau-tim">
           <div class="kq-ct-icon">${ic("clock")}</div>
-          <div class="kq-ct-info"><span class="phu nho-chu">Thời gian làm bài</span><b>${mmss(r.giay)}</b></div>
+          <div class="kq-ct-info"><span class="phu nho-chu">Thời gian làm bài</span><b>${mmss(r.giay)}</b>${r.time_limit_seconds ? `<small class="phu nho-chu">Giới hạn ${Math.round(r.time_limit_seconds / 60)} phút</small>` : `<small class="phu nho-chu">Không giới hạn</small>`}</div>
         </div>
       </div>
-    </div>
-    <div class="hang-nut kq-nut-hang">
-      ${sai.length ? `<button class="nut cam" id="on-sai" type="button">${ic("refresh")}Ôn lại ${sai.length} câu sai</button>` : ""}
-      <button class="nut" id="lam-lai" type="button">${ic("refresh")}Làm lại bài này</button>
-      <button class="nut chinh" id="bai-khac" type="button">${ic("target")}Luyện bài tập khác</button>
     </div>
   </div>
-  <section class="the kq-dap-an-the">
-    <div class="kq-dau">
-      <div class="kq-dap-an-tieu-de">
-        <h2>${ic("grid")} Chi tiết đáp án & giải thích</h2>
-        <p class="phu nho-chu">Nhấn vào từng câu hỏi để xem hình ảnh phóng to, đáp án và giải thích quy chuẩn QCVN 41.</p>
-      </div>
-      <div class="chip-loc" role="group" aria-label="Lọc câu">
-        <button type="button" data-loc="tat-ca" aria-pressed="true">Tất cả (${r.tong})</button>
-        <button type="button" data-loc="sai" aria-pressed="false">Câu sai (${r.tong - r.dung})</button>
-        <button type="button" data-loc="dung" aria-pressed="false">Câu đúng (${r.dung})</button>
-      </div>
-    </div>
-    <div class="kq-luoi">${BT.cau.map((c, i) => {
-      const tt = trangThaiCau(c), dungIdx = c.lua_chon.indexOf(c.dap_an);
-      return `<button type="button" class="kq-o ${tt.lop}" data-xem="${i}" aria-label="Câu ${i + 1}: ${tt.nhan}">
-        <div class="kq-o-top">
-          <span class="kq-so">Câu ${i + 1}</span>
-          ${c.danh_dau ? `<span class="kq-flag-tag">${ic("bookmark", "ic co")}</span>` : ""}
-        </div>
-        <div class="kq-o-anh">${anhBien(c.dap_an.ma)}</div>
-        <span class="kq-tt ${tt.lop}">${ic(tt.icon)}${tt.nhan}</span>
-        <div class="kq-o-lua-chon"><span class="phu nho-chu">Chọn: <b>${c.chon === null ? "–" : "ABCD"[c.chon]}</b></span><span class="phu nho-chu">Đúng: <b class="kq-dap-an-chu">${"ABCD"[dungIdx]}</b></span></div>
-      </button>`;
-    }).join("")}</div>
-  </section>
-  <dialog class="hop-cau" id="hop-cau"></dialog>`;
-  $$("[data-loc]").forEach(bt => bt.onclick = () => {
-    $$("[data-loc]").forEach(x => x.setAttribute("aria-pressed", String(x === bt)));
-    $$(".kq-o").forEach(o => { o.hidden = bt.dataset.loc !== "tat-ca" && !o.classList.contains(bt.dataset.loc); });
-  });
-  $$("[data-xem]").forEach(o => o.onclick = () => xemChiTietCau(+o.dataset.xem));
-  const os = $("#on-sai");
-  if (os) os.onclick = () => batDauBaiTap({ nguon: sai, so: sai.length, dang: BT.lanTruoc?.dang, ten: "Ôn lại câu sai" });
-  $("#lam-lai").onclick = () => {
-    BT.cau.forEach(c => { c.chon = null; c.danh_dau = false; c.lua_chon = tron(c.lua_chon); });
-    Object.assign(BT, { dangLam: true, i: 0, batDau: Date.now(), ketQua: null, lanNop: null });
-    diToi("#/bai-tap/lam");
-  };
-  $("#bai-khac").onclick = () => { BT.ketQua = null; diToi("#/bai-tap"); };
+  <div id="kq-shared-analysis-mount" class="kq-shared-analysis-mount"></div>`;
+
+  const hasWrong = attempt.incorrect_count > 0;
+  const actionsHtml = `
+    ${attempt.id
+      ? `<a class="nut chinh ls-action-btn" id="ls-btn-view-answers" href="#/lich-su/${encodeURIComponent(attempt.id)}/dap-an">${ic("eye")} Xem đáp án</a>
+         <a class="nut ls-action-btn retry" id="ls-btn-retry-wrong" href="#/lich-su/${encodeURIComponent(attempt.id)}/lam-lai">${ic("refresh")} Làm lại câu sai</a>`
+      : `<button type="button" class="nut chinh ls-action-btn" id="ls-btn-view-answers">${ic("eye")} Xem đáp án</button>
+         ${hasWrong ? `<button type="button" class="nut ls-action-btn retry" id="ls-btn-retry-wrong">${ic("refresh")} Làm lại câu sai</button>` : ""}`}
+    <span class="ls-retry-safe-note">Chú ý: Làm lại sẽ hiển thị đủ ${attempt.question_count} câu kèm màu trạng thái lần trước và lưu thành lượt mới, không ảnh hưởng bài gốc.</span>`;
+
+  window.mountKetQuaPhanTichVaDapAn?.(
+    $("#kq-shared-analysis-mount"),
+    { attempt, answers, allowDetail: true, ic, esc, S, actionsHtml }
+  );
+
+  if (!attempt.id) {
+    $("#ls-btn-view-answers")?.addEventListener("click", () => {
+      $("#ls-compact-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    $("#ls-btn-retry-wrong")?.addEventListener("click", () => {
+      batDauBaiTap({ nguon: sai, so: sai.length, dang: BT.lanTruoc?.dang, ten: "Làm lại câu sai" });
+    });
+  }
+
   veTrangThaiLuuBai();
   if (BT.lanNop?.trangThai === "da-luu" && BT.lanNop?.vuaMoiLuu) {
     BT.lanNop.vuaMoiLuu = false;
@@ -2066,13 +2657,16 @@ function veKetQuaBaiTap() {
   }
 }
 
-/* =========================== 8. THONG KE =========================== */
+/* =========================== 8. LICH SU & THONG KE =========================== */
 function chuoiNgay() {
   const co = new Set(D.ngay), d = new Date();
   if (!co.has(ngayStr(d))) d.setDate(d.getDate() - 1);
   let n = 0;
   while (co.has(ngayStr(d))) { n++; d.setDate(d.getDate() - 1); }
   return n;
+}
+function veLichSu(attemptId, subRoute) {
+  window.hienThiLichSu({ main, ic, esc, S, diToi, thongBao }, attemptId, subRoute);
 }
 function veThongKe() {
   window.hienThiThongKe({ main, ic, esc, S });
@@ -2117,8 +2711,8 @@ async function veNguoiHoc(dangSua = false, denDanhGia = false) {
             }
           </div>
           <div class="nh-profile-badges">
-            <span class="nh-badge-role" id="nh-badge-loai-tk">
-              ${tk ? "Tài khoản học viên" : "Chế độ khách"}
+            <span class="nh-badge-role ${tk && tk.role === 'admin' ? 'nh-badge-role-admin' : ''}" id="nh-badge-loai-tk">
+              ${tk ? (tk.role === 'admin' ? 'Quản trị viên (Admin)' : 'Tài khoản học viên') : 'Chế độ khách'}
             </span>
             ${tk
                 ? `<span class="huy-hieu-xanh">${ic("check")} Đang hoạt động</span>`
@@ -2143,7 +2737,8 @@ async function veNguoiHoc(dangSua = false, denDanhGia = false) {
         </div>
         <div class="nh-profile-actions">
           ${tk
-              ? `<button class="nut nh-btn-outline" id="dang-xuat-google" type="button">
+              ? `${tk.role === "admin" ? `<a class="nut chinh nut-phu-nho" href="/admin" id="nh-btn-admin">${ic("shield")} Quản trị hệ thống</a>` : ""}
+                 <button class="nut nh-btn-outline" id="dang-xuat-google" type="button">
                    ${ic("logout")} Đăng xuất
                  </button>`
               : dangChinhSua
